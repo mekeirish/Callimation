@@ -795,6 +795,61 @@
   opacity: 0.35;
   cursor: default;
 }
+/* Boutons d'export / copie / collage : icône + texte, couleurs distinctes */
+.proj-btn-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 6px;
+  white-space: nowrap;
+}
+.proj-btn-icon svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.proj-btn-copy {
+  background-color: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
+}
+.proj-btn-paste {
+  background-color: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.6);
+  color: #6ee7b7;
+}
+.proj-btn:active {
+  transform: scale(0.97);
+}
+.paste-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.paste-panel[hidden] {
+  display: none;
+}
+.paste-panel textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background-color: #111114;
+  border: 1px solid rgba(16, 185, 129, 0.6);
+  border-radius: 10px;
+  color: #f4f4f5;
+  padding: 10px;
+  font-size: 13px;
+  font-family: monospace;
+  resize: vertical;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
 .history-bar {
   display: flex;
   gap: 10px;
@@ -1094,6 +1149,36 @@
   border-radius: 11px;
   border: 1px solid rgba(0, 0, 0, 0.45);
 }
+.material-custom {
+  position: relative;
+}
+.material-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #f4f4f5;
+  font-size: 11px;
+  line-height: 22px;
+  text-align: center;
+}
+.material-add {
+  border-style: dashed;
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+.material-add-swatch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  font-size: 18px;
+  font-weight: 700;
+}
 
 .mat-swatch.gold {
   background: linear-gradient(135deg, #a9740f, #f1cf63, #fbe7a1, #c8921c, #f6dc85, #b8821a);
@@ -1309,13 +1394,21 @@
     <button class="proj-btn" id="dupProjectBtn">Dupliquer</button>
   </div>
 <div class="project-row">
-  <button class="proj-btn" id="exportJsonBtn">Exporter</button>
-  <button class="proj-btn" id="copyJsonBtn">Copier</button>
+  <button class="proj-btn proj-btn-icon" id="exportJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Exporter</span></button>
+  <button class="proj-btn proj-btn-icon proj-btn-copy" id="copyJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Copier</span></button>
+  <button class="proj-btn proj-btn-icon proj-btn-paste" id="pasteJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 13l2 2 4-4"/></svg><span>Coller</span></button>
 </div>
 <div class="project-row">
-  <button class="proj-btn" id="exportAllJsonBtn">Tout exporter</button>
-  <button class="proj-btn" id="importJsonBtn">Importer</button>
+  <button class="proj-btn proj-btn-icon" id="exportAllJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Tout exporter</span></button>
+  <button class="proj-btn proj-btn-icon" id="importJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V5m0 0L8 9m4-4l4 4M5 19h14"/></svg><span>Importer</span></button>
   <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
+</div>
+<div class="paste-panel" id="pastePanel" hidden>
+  <textarea id="pasteArea" rows="4" placeholder="Colle ici le JSON copié" spellcheck="false" autocomplete="off"></textarea>
+  <div class="project-row">
+    <button type="button" class="proj-btn" id="pasteCancelBtn">Annuler</button>
+    <button type="button" class="proj-btn proj-btn-paste" id="pasteOkBtn">Importer le texte</button>
+  </div>
 </div>
   <div class="project-list" id="projectList"></div>
 </div>
@@ -3483,6 +3576,94 @@ const INK_MATERIALS = {
     halo: '120, 160, 170'
   }
 };
+// ===== Textures personnelles : créées depuis une image de la galerie, gardées sur l'appareil =====
+// Chaque image devient une matière comme les autres (dégradé du corps pris le long de la diagonale de l'image),
+// donc Play, Spécial et tous les exports la gèrent sans rien changer.
+const CUSTOM_TEX_KEY = 'grille_custom_textures_v1';
+const CUSTOM_TEX_MAX = 12;
+
+function customTexValid(m) {
+  const strs = (a, n) => Array.isArray(a) && a.length === n && a.every(v => typeof v === 'string');
+  return !!m && typeof m.label === 'string' && strs(m.body, 10) && strs(m.dark, 5) && strs(m.light, 5)
+    && typeof m.edge === 'string' && strs(m.grain, 2) && typeof m.sweep === 'string'
+    && strs(m.glow, 2) && typeof m.halo === 'string';
+}
+
+function customTexSave() {
+  const out = {};
+  Object.keys(INK_MATERIALS).forEach(k => {
+    if (INK_MATERIALS[k].custom) out[k] = INK_MATERIALS[k];
+  });
+  try {
+    localStorage.setItem(CUSTOM_TEX_KEY, JSON.stringify(out));
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+// Recharge les textures personnelles avant la création des boutons et des projets
+(function customTexLoad() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CUSTOM_TEX_KEY) || '{}');
+    Object.keys(saved).forEach(k => {
+      if (/^custom_/.test(k) && customTexValid(saved[k])) {
+        INK_MATERIALS[k] = saved[k];
+        INK_MATERIALS[k].custom = true;
+      }
+    });
+  } catch (err) {}
+})();
+
+// Matière construite à partir d'une image : 10 teintes prises en bandes le long de la diagonale
+function customTexFromImage(img, label) {
+  const N = 64;
+  const cv = document.createElement('canvas');
+  cv.width = N;
+  cv.height = N;
+  const cx = cv.getContext('2d', { willReadFrequently: true });
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  cx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, N, N);
+  const px = cx.getImageData(0, 0, N, N).data;
+
+  const sum = [];
+  for (let i = 0; i < 10; i++) sum.push([0, 0, 0, 0]);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const band = Math.min(9, Math.floor(((x + y) / (2 * (N - 1))) * 10));
+      const p = (y * N + x) * 4;
+      sum[band][0] += px[p];
+      sum[band][1] += px[p + 1];
+      sum[band][2] += px[p + 2];
+      sum[band][3]++;
+    }
+  }
+  const body = sum.map(s => [s[0] / s[3], s[1] / s[3], s[2] / s[3]]);
+
+  const mix = (c, t, k) => c.map((v, i) => v + (t[i] - v) * k);
+  const hex = c => '#' + c.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  const rgb = c => c.map(v => Math.max(0, Math.min(255, Math.round(v)))).join(', ');
+  const lum = c => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+
+  const avg = [0, 1, 2].map(i => body.reduce((a, c) => a + c[i], 0) / body.length);
+  const darkest = body.slice().sort((a, b) => lum(a) - lum(b))[0];
+  const lightest = body.slice().sort((a, b) => lum(b) - lum(a))[0];
+  const white = [255, 255, 255];
+  const black = [0, 0, 0];
+
+  return {
+    label: label,
+    custom: true,
+    body: body.map(hex),
+    dark: [0, 2, 4, 6, 8].map(i => hex(mix(body[i], black, 0.55))),
+    light: [1, 3, 5, 7, 9].map(i => hex(mix(body[i], white, 0.6))),
+    edge: hex(mix(darkest, black, 0.65)),
+    grain: [rgb(mix(lightest, white, 0.7)), rgb(mix(darkest, black, 0.6))],
+    sweep: rgb(mix(lightest, white, 0.75)),
+    glow: [rgb(mix(avg, white, 0.6)), rgb(mix(avg, black, 0.1))],
+    halo: rgb(mix(avg, white, 0.2))
+  };
+}
 
 const inkOptions = { dots: true, strokes: true, strokeSpeed: 'normal', dotSpeed: 'normal', material: 'gold', thickness: 'normal', pngHalo: false };
 
@@ -4635,7 +4816,7 @@ Object.keys(INK_MATERIALS).forEach(key => {
   btn.appendChild(label);
   materialPickerChoices.appendChild(btn);
 });
-const materialPickerButtons = materialPickerChoices.querySelectorAll('.material-btn');
+let materialPickerButtons = materialPickerChoices.querySelectorAll('.material-btn');
 
 function renderMaterialPicker() {
   const group = groups.find(g => g.id === materialPickerGroupId);
@@ -4678,6 +4859,129 @@ if (group) {
 }
     closeMaterialPicker();
   });
+});
+// ===== Bouton + du choix de texture : importe une image de la galerie =====
+const customTexInput = document.createElement('input');
+customTexInput.type = 'file';
+customTexInput.accept = 'image/*';
+customTexInput.hidden = true;
+document.body.appendChild(customTexInput);
+
+function chooseMaterialFor(key) {
+  const group = groups.find(g => g.id === materialPickerGroupId);
+  if (group) {
+    if (isPlaying) stopPlayback();
+    if (materialAllToggle.checked) {
+      groups.forEach(g => { g.material = key; });
+    } else {
+      group.material = key;
+    }
+    updateAll();
+    if (navigator.vibrate) navigator.vibrate(10);
+  }
+  closeMaterialPicker();
+}
+
+function customTexRefreshList() {
+  materialPickerButtons = materialPickerChoices.querySelectorAll('.material-btn:not(.material-add)');
+}
+
+// Bouton d'une texture personnelle : choisir (appui) ou supprimer (croix)
+function customTexMakeButton(key) {
+  const m = INK_MATERIALS[key];
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'material-btn material-custom';
+  btn.dataset.material = key;
+
+  const swatch = document.createElement('span');
+  swatch.className = 'mat-swatch';
+  swatch.style.background = 'linear-gradient(135deg, ' + m.body.join(', ') + ')';
+  const label = document.createElement('span');
+  label.textContent = m.label;
+  btn.appendChild(swatch);
+  btn.appendChild(label);
+
+  const del = document.createElement('span');
+  del.className = 'material-del';
+  del.textContent = '✕';
+  del.setAttribute('aria-label', 'Supprimer cette texture');
+  del.addEventListener('click', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (!window.confirm('Supprimer la texture « ' + m.label + ' » ?')) return;
+    delete INK_MATERIALS[key];
+    customTexSave();
+    btn.remove();
+    customTexRefreshList();
+    updateAll();
+  });
+  btn.appendChild(del);
+
+  btn.addEventListener('click', () => chooseMaterialFor(key));
+  return btn;
+}
+
+// Les textures personnelles déjà enregistrées reçoivent leur croix de suppression
+Array.from(materialPickerChoices.querySelectorAll('.material-btn')).forEach(old => {
+  const key = old.dataset.material;
+  if (INK_MATERIALS[key] && INK_MATERIALS[key].custom) {
+    const fresh = customTexMakeButton(key);
+    materialPickerChoices.replaceChild(fresh, old);
+  }
+});
+customTexRefreshList();
+
+const customTexAddBtn = document.createElement('button');
+customTexAddBtn.type = 'button';
+customTexAddBtn.className = 'material-btn material-add';
+customTexAddBtn.setAttribute('aria-label', 'Ajouter une texture depuis la galerie');
+customTexAddBtn.innerHTML = '<span class="mat-swatch material-add-swatch">+</span><span>Ma texture</span>';
+materialPickerChoices.insertBefore(customTexAddBtn, materialPickerChoices.firstChild);
+
+customTexAddBtn.addEventListener('click', () => {
+  const count = Object.keys(INK_MATERIALS).filter(k => INK_MATERIALS[k].custom).length;
+  if (count >= CUSTOM_TEX_MAX) {
+    showToast('Maximum ' + CUSTOM_TEX_MAX + ' textures personnelles');
+    return;
+  }
+  customTexInput.value = '';
+  customTexInput.click();
+});
+
+customTexInput.addEventListener('change', () => {
+  const file = customTexInput.files && customTexInput.files[0];
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    let mat = null;
+    try {
+      const name = file.name.replace(/\.[^.]+$/, '').trim().slice(0, 14);
+      mat = customTexFromImage(img, name || 'Ma texture');
+    } catch (err) {
+      mat = null;
+    }
+    URL.revokeObjectURL(url);
+    if (!mat) {
+      showToast('Image illisible');
+      return;
+    }
+    const key = 'custom_' + Date.now().toString(36);
+    INK_MATERIALS[key] = mat;
+    if (!customTexSave()) showToast('Texture non enregistrée (mémoire pleine)');
+
+    const btn = customTexMakeButton(key);
+    materialPickerChoices.insertBefore(btn, customTexAddBtn.nextSibling);
+    customTexRefreshList();
+    // La nouvelle texture est appliquée tout de suite à l'élément en cours
+    chooseMaterialFor(key);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    showToast('Image illisible');
+  };
+  img.src = url;
 });
 function buildInkPlan(sequence, stepDelay) {
   const items = [];
@@ -4811,7 +5115,7 @@ function drawInk(now) {
   const dt = s.prev === null ? 0 : Math.min(now - s.prev, 34);
   s.prev = now;
   s.clock += dt;
-  const tt = s.clock - INK_DELAY;
+  const tt = s.clock - INK_DELAY - PLAY_LEAD_MS;
 
   // En plein écran, la production finale reste affichée jusqu'au double tap
   const keepFinal = fs.active;
@@ -6026,6 +6330,55 @@ exportJsonBtn.addEventListener('click', () => exportProjectJson(false));
 copyJsonBtn.addEventListener('click', copyProjectJson);
 exportAllJsonBtn.addEventListener('click', () => exportProjectJson(true));
 importJsonBtn.addEventListener('click', () => importJsonInput.click());
+// Coller un projet (JSON copié avec « Copier ») depuis le presse-papiers
+const pasteJsonBtn = document.getElementById('pasteJsonBtn');
+const pastePanel = document.getElementById('pastePanel');
+const pasteArea = document.getElementById('pasteArea');
+const pasteOkBtn = document.getElementById('pasteOkBtn');
+const pasteCancelBtn = document.getElementById('pasteCancelBtn');
+
+function closePastePanel() {
+  pastePanel.hidden = true;
+  pasteArea.value = '';
+}
+
+function importProjectFromText(text) {
+  const clean = String(text || '').trim();
+  if (!clean) {
+    showToast('Rien à coller');
+    return false;
+  }
+  let data = null;
+  try {
+    data = JSON.parse(clean);
+  } catch (err) {
+    showToast('JSON invalide');
+    return false;
+  }
+  importProjectsFromData(data);
+  return true;
+}
+
+// Lecture directe du presse-papiers ; si le navigateur refuse, une zone de texte permet de coller à la main
+function pasteProjectJson() {
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    navigator.clipboard.readText().then(text => {
+      if (importProjectFromText(text)) closePastePanel();
+    }, () => {
+      pastePanel.hidden = false;
+      pasteArea.focus();
+    });
+    return;
+  }
+  pastePanel.hidden = false;
+  pasteArea.focus();
+}
+
+pasteJsonBtn.addEventListener('click', pasteProjectJson);
+pasteOkBtn.addEventListener('click', () => {
+  if (importProjectFromText(pasteArea.value)) closePastePanel();
+});
+pasteCancelBtn.addEventListener('click', closePastePanel);
 
 importJsonInput.addEventListener('change', () => {
   const file = importJsonInput.files && importJsonInput.files[0];
@@ -7371,6 +7724,8 @@ const specialUi = {
   soundIdx: 0, soundStep: 0, noteIdx: 6, shotIdx: 1, chimed: false, resizeTimer: null,
   onKey: null, onResize: null
 };
+// Seconde de préparation : arrière-plan vide avant le début de l'animation (modes normal et Spécial)
+const PLAY_LEAD_MS = 1000;
 
 function specialSizeCanvas() {
   const u = specialUi;
@@ -7673,7 +8028,8 @@ function openSpecial() {
   u.renderer.updateSparks = function () { this.tips = []; };
   u.renderer.fillPoints = function () { return 0; };
 
-  specialRestart(0);
+  // Le film démarre une seconde avant son temps zéro : arrière-plan vide, le temps de se préparer
+  specialRestart(-PLAY_LEAD_MS / 1000);
   if (specialSoundsOn()) inkAudioInit();
 
   // Un toucher n'importe où arrête le film (comme l'animation normale)
