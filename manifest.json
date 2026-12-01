@@ -1,0 +1,28 @@
+{
+  "name": "Callimation",
+  "short_name": "Callimation",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "background_color": "#101010",
+  "theme_color": "#101010",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "description": "Calligraphie animation",
+  "display_override": [
+    "fullscreen",
+    "standalone"
+  ]
+}
