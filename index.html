@@ -1755,7 +1755,8 @@ function planScale(ids, f) {
   const entries = [];
   ids.forEach(id => {
     const g = groups.find(h => h.id === id);
-    if (!g) return;
+    // Les carreaux sans Début ne se redimensionnent pas
+    if (!g || g.loose) return;
     if (g.free) {
       entries.push({ id: id, g: g, free: JSON.parse(JSON.stringify(g.free)), src: null });
     } else {
@@ -1765,7 +1766,10 @@ function planScale(ids, f) {
   });
 
   const plan = { valid: entries.length > 0, reason: '', entries: entries, same: Math.abs(f - 1) < 0.0005, from: null, to: null };
-  if (!plan.valid) return plan;
+  if (!plan.valid) {
+    plan.reason = 'les carreaux sans Début ne se redimensionnent pas';
+    return plan;
+  }
 
   // Cadre commun de la sélection (en carreaux) avant et après
   const before = freeUnionExtents(entries.map(e => e.free));
@@ -2004,7 +2008,9 @@ function duplicateSelection() {
       const c = getCoords(i);
       return (c.row + offset.dRow) * cols + (c.col + offset.dCol);
     });
-    addCopy(src, { id: nextGroupId++, startIndex: moved[0], normalIndices: moved.slice(1) });
+    addCopy(src, src.loose
+      ? { id: nextGroupId++, startIndex: null, loose: true, normalIndices: moved }
+      : { id: nextGroupId++, startIndex: moved[0], normalIndices: moved.slice(1) });
   });
   const round = v => Math.round(v * 10000) / 10000;
   freeIds.forEach(id => {
@@ -2507,6 +2513,121 @@ window.addEventListener('pointerup', (e) => {
 window.addEventListener('pointercancel', (e) => {
   if (e.pointerId === freeDrag.pointerId) freeDragStop(false);
 }, true);
+// ===== Carreaux sans Début : ils restent sur la grille, se sélectionnent et se déplacent comme les autres éléments =====
+// Un groupe « libre » (loose) n'a pas de Début : startIndex vaut null et tous ses carreaux sont dans normalIndices.
+// Chaque ensemble de carreaux collés entre eux et sans Début devient son propre élément.
+const LOOSE_OFFSETS = [[-1, 0], [0, -1], [0, 1], [1, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]];
+
+function realGroups() {
+  return groups.filter(g => !g.loose);
+}
+
+// Efface un Début : ses carreaux collés restent sur la grille (sans Début)
+function releaseStart(group) {
+  if (!group || group.free || group.loose) return;
+  if (group.normalIndices.length === 0) {
+    groups = groups.filter(g => g.id !== group.id);
+    return;
+  }
+  group.startIndex = null;
+  group.loose = true;
+  delete group.ord;
+}
+
+// Remet les carreaux sans Début en règle : un élément par ensemble de carreaux collés ; ceux qui touchent un Début le rejoignent
+function normalizeLoose() {
+  const info = getGroupShapes();
+  const realOwner = new Map();
+  groups.forEach(g => {
+    if (g.free || g.loose) return;
+    (info.shapes.get(g.id) || []).forEach(i => realOwner.set(i, g.id));
+  });
+
+  const byId = new Map(groups.map(g => [g.id, g]));
+  const pool = new Map();
+  groups.forEach(g => {
+    if (g.free) return;
+    const keep = [];
+    g.normalIndices.forEach(i => {
+      if (g.loose) {
+        if (realOwner.has(i)) {
+          const owner = byId.get(realOwner.get(i));
+          if (owner && !owner.normalIndices.includes(i)) owner.normalIndices.push(i);
+        } else if (!pool.has(i)) {
+          pool.set(i, g);
+        }
+        return;
+      }
+      if (realOwner.has(i)) keep.push(i);
+      else if (!pool.has(i)) pool.set(i, g);
+    });
+    if (!g.loose) g.normalIndices = keep;
+  });
+
+  // Ensembles de carreaux collés (voisins directs ou en diagonale)
+  const left = new Set(pool.keys());
+  const comps = [];
+  Array.from(left).sort((a, b) => a - b).forEach(seed => {
+    if (!left.has(seed)) return;
+    const comp = [seed];
+    left.delete(seed);
+    for (let head = 0; head < comp.length; head++) {
+      const c = getCoords(comp[head]);
+      LOOSE_OFFSETS.forEach(o => {
+        const r = c.row + o[0];
+        const col = c.col + o[1];
+        if (r < 0 || r >= rows || col < 0 || col >= cols) return;
+        const n = r * cols + col;
+        if (!left.has(n)) return;
+        left.delete(n);
+        comp.push(n);
+      });
+    }
+    comps.push(comp);
+  });
+
+  // Chaque ensemble garde l'identité (numéro, texture, groupe) de l'élément libre qui le contenait déjà
+  const used = new Set();
+  const result = [];
+  comps.forEach(comp => {
+    const count = new Map();
+    comp.forEach(i => {
+      const owner = pool.get(i);
+      count.set(owner.id, (count.get(owner.id) || 0) + 1);
+    });
+    let best = null;
+    let bestCount = 0;
+    count.forEach((n, id) => {
+      const g = byId.get(id);
+      if (g && g.loose && !used.has(id) && n > bestCount) {
+        best = g;
+        bestCount = n;
+      }
+    });
+
+    let entry = best;
+    if (entry) {
+      used.add(entry.id);
+    } else {
+      const from = pool.get(comp[0]);
+      entry = { id: nextGroupId++, startIndex: null, normalIndices: [], loose: true };
+      if (from.material) entry.material = from.material;
+      if (from.bundle) entry.bundle = from.bundle;
+    }
+    entry.startIndex = null;
+    entry.loose = true;
+    delete entry.ord;
+    entry.normalIndices = comp.slice().sort((a, b) => a - b);
+    result.push(entry);
+  });
+
+  groups = groups.filter(g => !g.loose).concat(result);
+
+  // La sélection ne garde que des éléments qui existent encore
+  Array.from(moveSel).forEach(id => {
+    if (!groups.some(g => g.id === id)) moveSel.delete(id);
+  });
+}
 // ===== Bouton Supprimer de la barre Sélectionner =====
 // Crée le bouton à côté de Dupliquer, avec le même style, et supprime la sélection.
 const moveDeleteBtn = document.createElement('button');
@@ -2551,7 +2672,7 @@ const fs = {
     }
 
     function setTool(tool) {
-      if (tool === 'normal' && groups.length === 0) {
+      if (tool === 'normal' && realGroups().length === 0) {
         showToast("Placez d'abord un carreau Début");
         if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
         return;
@@ -2673,6 +2794,8 @@ function getReadingSequence() {
   };
 
   groups.forEach(group => {
+    // Les carreaux sans Début sont lus à la fin, avec les autres carreaux sans Début
+    if (group.loose) return;
     // Un objet libre se lit de proche en proche selon sa forme d'origine
     if (group.free) {
       freeReadingOrder(group).forEach(i => {
@@ -2706,7 +2829,7 @@ function getGroupShapes() {
 
   // Les objets libres ne touchent pas la grille : ils n'occupent aucun carreau
   const gridGroups = groups.filter(g => !g.free);
-  const startSet = new Set(gridGroups.map(g => g.startIndex));
+  const startSet = new Set(gridGroups.filter(g => !g.loose).map(g => g.startIndex));
   const occupied = new Set(startSet);
   gridGroups.forEach(g => g.normalIndices.forEach(i => occupied.add(i)));
 
@@ -2715,9 +2838,14 @@ function getGroupShapes() {
   const visited = new Set();
   const shapes = new Map();
 
-  groups.forEach(group => {
+  // Les vrais Débuts d'abord, puis les carreaux sans Début (ce qui n'est pas collé à un Début)
+  groups.filter(g => !g.loose).concat(groups.filter(g => g.loose)).forEach(group => {
     if (group.free) {
       shapes.set(group.id, [group.startIndex].concat(group.normalIndices));
+      return;
+    }
+    if (group.loose) {
+      shapes.set(group.id, group.normalIndices.filter(i => !visited.has(i)));
       return;
     }
     const shape = [group.startIndex];
@@ -2891,13 +3019,20 @@ function getReadingOrder(group) {
         c.textContent = '';
       });
 
-normalBtn.classList.toggle('disabled', groups.length === 0);
+normalBtn.classList.toggle('disabled', realGroups().length === 0);
 // Éléments sélectionnés (outil Déplacer)
 paintMoveSelection();
 
       groups.forEach((group, orderIdx) => {
         // Un objet libre est dessiné par sa propre couche (freeRender)
         if (group.free) return;
+        // Carreaux sans Début : de simples carreaux normaux
+        if (group.loose) {
+          group.normalIndices.forEach(idx => {
+            if (cells[idx]) cells[idx].classList.add('normal');
+          });
+          return;
+        }
         const isCurrentGroup = group.id === activeGroupId;
         const startCell = cells[group.startIndex];
         startCell.classList.add('start');
@@ -2923,17 +3058,19 @@ paintMoveSelection();
     }
 
     function renderTimeline(playingGroupId = null) {
-      groupCount.textContent = `${groups.length} forme${groups.length > 1 ? 's' : ''}` + (readingOrders.length > 1 ? ` · ${readingOrders.length} ordres` : '');
+      groupCount.textContent = `${realGroups().length} forme${realGroups().length > 1 ? 's' : ''}` + (readingOrders.length > 1 ? ` · ${readingOrders.length} ordres` : '');
       timelineList.innerHTML = '';
       // Une section par ordre de lecture ; chaque carte rejoint la rangée de son ordre
       const orderRows = buildOrderSections();
 
-      if (groups.length === 0 && readingOrders.length === 1) {
+      if (realGroups().length === 0 && readingOrders.length === 1) {
         timelineList.innerHTML = '<div class="timeline-empty">Placez un carreau Début sur la grille</div>';
         return;
       }
 
       groups.forEach((group, index) => {
+// Les carreaux sans Début n'ont pas de carte dans la frise
+if (group.loose) return;
 const card = document.createElement('div');
 card.className = 'mini-card';
 if (group.id === activeGroupId) card.classList.add('active-group');
@@ -3008,11 +3145,14 @@ card.appendChild(matBtn);
     }
 
     function updateAll() {
-      if (groups.length === 0) {
+      // Les carreaux restés sans Début forment leurs propres éléments ; le Début actif est toujours un vrai Début
+      normalizeLoose();
+      const startable = realGroups();
+      if (startable.length === 0) {
         activeGroupId = null;
         if (currentTool === 'normal') setTool('start');
-      } else if (!groups.some(g => g.id === activeGroupId)) {
-        activeGroupId = groups[groups.length - 1].id;
+      } else if (!startable.some(g => g.id === activeGroupId)) {
+        activeGroupId = startable[startable.length - 1].id;
       }
       normalizeOrders();
       renderGrid();
@@ -3059,6 +3199,7 @@ function normalizeOrders() {
   // Un Début sans ordre (ancien projet) rejoint l'ordre du Début qui le précède
   let previous = list[0].id;
   groups.forEach(g => {
+    if (g.loose) return;
     if (Number.isInteger(g.ord) && known.has(g.ord)) previous = g.ord;
     else g.ord = previous;
   });
@@ -3067,7 +3208,11 @@ function normalizeOrders() {
   nextOrderId = Math.max(nextOrderId, maxId + 1);
 
   const pos = new Map(list.map((o, i) => [o.id, i]));
-  groups.sort((a, b) => pos.get(a.ord) - pos.get(b.ord));
+  // Les carreaux sans Début restent à la fin : la numérotation des Débuts ne change pas
+  groups.sort((a, b) => {
+    if (a.loose || b.loose) return (a.loose ? 1 : 0) - (b.loose ? 1 : 0);
+    return pos.get(a.ord) - pos.get(b.ord);
+  });
 
   if (!pos.has(activeOrderId)) {
     const active = groups.find(g => g.id === activeGroupId);
@@ -3149,7 +3294,7 @@ function selectOrder(id) {
     if (!list.some(g => g.id === activeGroupId)) activeGroupId = list[list.length - 1].id;
   } else {
     setTool('start');
-    showToast('Placez le Début n° ' + (groups.length + 1) + ' de cet ordre');
+    showToast('Placez le Début n° ' + (realGroups().length + 1) + ' de cet ordre');
   }
   updateAll();
   if (navigator.vibrate) navigator.vibrate(10);
@@ -3168,7 +3313,7 @@ function addReadingOrder() {
   activeOrderId = order.id;
   setTool('start');
   updateAll();
-  showToast('Ordre ' + readingOrders.length + ' créé : placez le Début n° ' + (groups.length + 1));
+  showToast('Ordre ' + readingOrders.length + ' créé : placez le Début n° ' + (realGroups().length + 1));
   if (navigator.vibrate) navigator.vibrate(15);
 }
 
@@ -3225,7 +3370,7 @@ function buildOrderSections() {
     if (count === 0) {
       const empty = document.createElement('div');
       empty.className = 'timeline-empty';
-      empty.textContent = 'Touchez la grille pour placer le Début n° ' + (groups.length + 1);
+      empty.textContent = 'Touchez la grille pour placer le Début n° ' + (realGroups().length + 1);
       row.appendChild(empty);
     }
     section.appendChild(row);
@@ -5778,10 +5923,14 @@ function sanitizeGroups(list) {
       clean.push(fentry);
       return;
     }
-if (!g || !Number.isInteger(g.startIndex)) return;
-if (g.startIndex < 0 || g.startIndex >= totalCells) return;
-if (usedStarts.has(g.startIndex)) return;
-usedStarts.add(g.startIndex);
+// Carreaux sans Début : startIndex vaut null, tout est dans normalIndices
+const isLoose = !!(g && g.loose && g.startIndex === null);
+if (!g || (!isLoose && !Number.isInteger(g.startIndex))) return;
+if (!isLoose) {
+  if (g.startIndex < 0 || g.startIndex >= totalCells) return;
+  if (usedStarts.has(g.startIndex)) return;
+  usedStarts.add(g.startIndex);
+}
 
 let id = Number.isInteger(g.id) ? g.id : 0;
 if (id <= 0 || usedIds.has(id)) id = ++maxId;
@@ -5789,7 +5938,9 @@ usedIds.add(id);
 
 const normals = Array.isArray(g.normalIndices) ? g.normalIndices : [];
 const uniqueNormals = Array.from(new Set(normals.filter(i => Number.isInteger(i) && i >= 0 && i < totalCells)));
-const entry = { id: id, startIndex: g.startIndex, normalIndices: uniqueNormals };
+if (isLoose && uniqueNormals.length === 0) return;
+const entry = { id: id, startIndex: isLoose ? null : g.startIndex, normalIndices: uniqueNormals };
+if (isLoose) entry.loose = true;
 // La texture choisie pour l'élément est conservée (rechargement, annulation)
 if (typeof g.material === 'string' && INK_MATERIALS[g.material]) entry.material = g.material;
 // L'ordre de lecture du Début est conservé
@@ -5817,7 +5968,8 @@ function remapGroups(list, oldCols) {
     const normals = Array.isArray(g.normalIndices) ? g.normalIndices : [];
 return {
   id: g.id,
-  startIndex: convert(g.startIndex),
+  startIndex: g.loose ? null : convert(g.startIndex),
+  loose: g.loose,
   normalIndices: normals.map(convert).filter(i => i >= 0),
   material: g.material,
   ord: g.ord,
@@ -6068,7 +6220,8 @@ function renderProjects() {
 
         if (currentTool === 'start') {
           if (existingStartGroup) {
-            groups = groups.filter(g => g.id !== existingStartGroup.id);
+            // Effacer un Début garde ses carreaux collés
+            releaseStart(existingStartGroup);
             updateAll();
             if (navigator.vibrate) navigator.vibrate(15);
             return;
@@ -6090,7 +6243,7 @@ function renderProjects() {
           updateAll();
           if (navigator.vibrate) navigator.vibrate(15);
         } else if (currentTool === 'normal') {
-          if (groups.length === 0) {
+          if (realGroups().length === 0) {
             showToast("Placez d'abord un carreau Début");
             return;
           }
@@ -6110,8 +6263,8 @@ function renderProjects() {
           }
 
           if (existingNormalGroup) {
-            if (existingNormalGroup.id === currentGroup.id) {
-              currentGroup.normalIndices = currentGroup.normalIndices.filter(idx => idx !== i);
+            if (existingNormalGroup.loose || existingNormalGroup.id === currentGroup.id) {
+              existingNormalGroup.normalIndices = existingNormalGroup.normalIndices.filter(idx => idx !== i);
             } else {
               existingNormalGroup.normalIndices = existingNormalGroup.normalIndices.filter(idx => idx !== i);
               currentGroup.normalIndices.push(i);
@@ -6520,7 +6673,8 @@ gridEl.addEventListener('click', (e) => {
 
   const startGroup = groups.find(g => g.startIndex === i);
   if (startGroup) {
-    groups = groups.filter(g => g.id !== startGroup.id);
+    // Le Début disparaît, les carreaux collés à lui restent
+    releaseStart(startGroup);
   } else {
     const owner = groups.find(g => g.normalIndices.includes(i));
     if (!owner) return;
