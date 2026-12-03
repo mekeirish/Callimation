@@ -374,6 +374,71 @@
     .top-tools .proj-btn span {
       display: none;
     }
+    /* Fenêtre : nom du nouveau projet */
+    .np-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background-color: rgba(0, 0, 0, 0.6);
+    }
+    .np-overlay[hidden] {
+      display: none;
+    }
+    .np-sheet {
+      width: 100%;
+      max-width: 340px;
+      padding: 18px;
+      border-radius: 16px;
+      background-color: #1c1c1c;
+      border: 1px solid #333333;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .np-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #f5f5f5;
+    }
+    .np-input {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #444444;
+      background-color: #121212;
+      color: #f5f5f5;
+      font-size: 16px;
+      outline: none;
+    }
+    .np-input:focus {
+      border-color: #10b981;
+    }
+    .np-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+    .np-btn {
+      padding: 10px 16px;
+      border-radius: 10px;
+      border: 1px solid #444444;
+      background-color: #2a2a2a;
+      color: #f5f5f5;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .np-btn.np-ok {
+      background-color: #10b981;
+      border-color: #10b981;
+      color: #04130d;
+    }
     /* Annuler - Rotation - Refaire, puis le zoom, sur une seule ligne au-dessus de la grille */
     .action-bar {
       width: 100%;
@@ -1659,6 +1724,16 @@
         <button type="button" class="proj-btn" id="pasteCancelBtn">Annuler</button>
         <button type="button" class="proj-btn proj-btn-paste" id="pasteOkBtn">Importer le texte</button>
       </div>
+    </div>
+  </div>
+</div>
+<div class="np-overlay" id="newProjectModal" hidden>
+  <div class="np-sheet" role="dialog" aria-modal="true" aria-labelledby="newProjectTitle">
+    <div class="np-title" id="newProjectTitle">Nouveau projet</div>
+    <input type="text" class="np-input" id="newProjectInput" placeholder="Nom du projet" maxlength="40" autocomplete="off">
+    <div class="np-actions">
+      <button type="button" class="np-btn" id="newProjectCancel">Annuler</button>
+      <button type="button" class="np-btn np-ok" id="newProjectOk">Créer</button>
     </div>
   </div>
 </div>
@@ -8134,6 +8209,17 @@ function remapGroups(list, oldCols) {
   return list.map(g => {
     if (!g) return g;
     const normals = Array.isArray(g.normalIndices) ? g.normalIndices : [];
+    // Un objet libre est décalé de la même façon que les carreaux (ses positions sont en colonnes / rangées)
+    if (g.free && Array.isArray(g.free.pts)) {
+      const f = g.free;
+      return Object.assign({}, g, {
+        free: Object.assign({}, f, {
+          pts: f.pts.map(p => [p[0] + offset, p[1] + offset]),
+          cx: f.cx + offset,
+          cy: f.cy + offset
+        })
+      });
+    }
 return {
   id: g.id,
   startIndex: g.loose ? null : convert(g.startIndex),
@@ -8284,7 +8370,42 @@ function redo() {
 function syncProjectName() {
   const project = getCurrentProject();
   projectNameEl.value = project ? project.name : '';
+  syncProjectTitle();
 }
+// ===== Barre du haut : le nom du projet ouvre le choix des projets, la roue ouvre les autres actions =====
+function syncProjectTitle() {
+  document.getElementById('projectTitleLabel').textContent = projectNameEl.value.trim() || 'Sans titre';
+}
+
+// which : 'picker' (liste des projets), 'menu' (autres actions) ou null (tout fermer)
+function setProjectPanel(which) {
+  const picker = which === 'picker';
+  const menu = which === 'menu';
+  document.getElementById('projectPicker').hidden = !picker;
+  document.getElementById('projectMenu').hidden = !menu;
+  document.getElementById('projectTitleBtn').setAttribute('aria-expanded', String(picker));
+  document.getElementById('projectMenuBtn').classList.toggle('on', menu);
+}
+
+document.getElementById('projectTitleBtn').addEventListener('click', () => {
+  setProjectPanel(document.getElementById('projectPicker').hidden ? 'picker' : null);
+});
+document.getElementById('projectMenuBtn').addEventListener('click', () => {
+  setProjectPanel(document.getElementById('projectMenu').hidden ? 'menu' : null);
+});
+projectNameEl.addEventListener('input', syncProjectTitle);
+projectNameEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') setProjectPanel(null);
+});
+// Choisir un projet referme la liste (le bouton Suppr. la laisse ouverte)
+projectListEl.addEventListener('click', (e) => {
+  if (e.target.closest('.project-item') && !e.target.closest('.project-del')) setProjectPanel(null);
+});
+// Un appui en dehors de la barre referme les panneaux
+document.addEventListener('pointerdown', (e) => {
+  if (!document.getElementById('projectBar').contains(e.target)) setProjectPanel(null);
+});
+syncProjectTitle();
 function loadProject(id) {
   const project = store.projects.find(p => p.id === id);
   if (!project) return;
@@ -8461,8 +8582,40 @@ projectNameEl.addEventListener('input', () => {
 projectNameEl.addEventListener('change', () => {
   syncProjectName();
 });
-newProjectBtn.addEventListener('click', () => {
-  addProject(defaultProjectName(), null);
+// "+" : ouvre une fenêtre pour saisir le nom du nouveau projet
+const newProjectModal = document.getElementById('newProjectModal');
+const newProjectInput = document.getElementById('newProjectInput');
+
+function openNewProjectModal() {
+  if (typeof setProjectPanel === 'function') setProjectPanel(null);
+  newProjectInput.value = defaultProjectName();
+  newProjectModal.hidden = false;
+  setTimeout(() => {
+    newProjectInput.focus();
+    newProjectInput.select();
+  }, 30);
+}
+
+function closeNewProjectModal() {
+  newProjectModal.hidden = true;
+  newProjectInput.blur();
+}
+
+function confirmNewProjectModal() {
+  const name = newProjectInput.value.trim() || defaultProjectName();
+  closeNewProjectModal();
+  addProject(name, null);
+}
+
+newProjectBtn.addEventListener('click', openNewProjectModal);
+document.getElementById('newProjectOk').addEventListener('click', confirmNewProjectModal);
+document.getElementById('newProjectCancel').addEventListener('click', closeNewProjectModal);
+newProjectModal.addEventListener('click', (e) => {
+  if (e.target === newProjectModal) closeNewProjectModal();
+});
+newProjectInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') confirmNewProjectModal();
+  if (e.key === 'Escape') closeNewProjectModal();
 });
 dupProjectBtn.addEventListener('click', () => {
   const project = getCurrentProject();
@@ -9024,6 +9177,16 @@ function specialCompile(data, aspect) {
     const hh = (all.y1 - all.y0) / 2 + 1.5;
     return Math.max(hh / th, hw / (th * aspect)) * 1.1 + 0.6;
   };
+  // Plans resserrés sur un élément : la caméra reste assez loin pour que tout l'élément tienne dans l'image
+  const ZOOM_OUT = 1.2;
+  const unitFit = (box, fov, margin) => {
+    const th = Math.tan(fov * deg / 2);
+    const hw = (box.x1 - box.x0) / 2 + 1.6;
+    const hh = (box.y1 - box.y0) / 2 + 1.6;
+    const own = Math.max(hh / th, hw / (th * aspect)) * margin;
+    // Jamais plus près que 50 % de la distance qui cadre tout le dessin : pas de plan trop serré, même sur un petit élément
+    return Math.max(own, fitDist(fov) * 0.5);
+  };
 
   // Chaque plan : pose(t) = { pos, tgt, fov, roll }
   const shots = [];
@@ -9064,57 +9227,65 @@ function specialCompile(data, aspect) {
     let pose;
 
     if (kind === 'push') {
+      const dFar = Math.max((b.r * 2.3 + 10) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
+      const dNear = Math.max((b.r * 1.3 + 6.5) * dm * ZOOM_OUT, unitFit(b, 34, 1.2));
       pose = t => {
         const e = specialSmooth(prog(t));
         const tg = mixTip(t, 0.75);
         return {
-          pos: orbitPos(tg, specialLerp((b.r * 2.3 + 10) * dm, (b.r * 1.3 + 6.5) * dm, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
+          pos: orbitPos(tg, specialLerp(dFar, dNear, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
           tgt: tg, fov: specialLerp(42, 34, e), roll: side * 0.03 * (1 - e)
         };
       };
     } else if (kind === 'orbit') {
+      const dOrbit = Math.max((b.r * 2.0 + 9.5) * dm * ZOOM_OUT, unitFit(b, 42, 1.15));
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.35);
         return {
-          pos: orbitPos(tg, (b.r * 2.0 + 9.5) * dm, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
+          pos: orbitPos(tg, dOrbit, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
           tgt: tg, fov: 42, roll: 0
         };
       };
     } else if (kind === 'rake') {
+      const dRake = Math.max((b.r * 1.7 + 8) * dm * ZOOM_OUT, unitFit(b, 36, 1.15));
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.6);
         return {
-          pos: orbitPos(tg, (b.r * 1.7 + 8) * dm, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
+          pos: orbitPos(tg, dRake, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
           tgt: tg, fov: 36, roll: side * 0.02
         };
       };
     } else if (kind === 'crane') {
+      const dHigh = Math.max((b.r * 1.9 + 10) * dm * ZOOM_OUT, unitFit(b, 38, 1.2));
+      const dLow = Math.max((b.r * 1.5 + 8) * dm * ZOOM_OUT, unitFit(b, 38, 1.15));
       pose = t => {
         const u1 = prog(t);
         const e = specialSmooth(u1);
         const tg = mixTip(t, 0.5);
         return {
-          pos: orbitPos(tg, specialLerp((b.r * 1.9 + 10) * dm, (b.r * 1.5 + 8) * dm, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
+          pos: orbitPos(tg, specialLerp(dHigh, dLow, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
           tgt: tg, fov: 38, roll: 0
         };
       };
     } else if (kind === 'macro') {
+      // Gros plan sur la pointe, mais à une distance confortable : on garde le contexte autour du trait
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.95);
         return {
-          pos: orbitPos(tg, (6.2 + b.r * 0.3) * dm * specialLerp(1.15, 0.95, u1), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
-          tgt: tg, fov: 32, roll: -side * 0.025 * Math.sin(u1 * 3)
+          pos: orbitPos(tg, Math.max((10 + b.r * 0.5) * dm * specialLerp(1.15, 0.95, u1), fitDist(34) * 0.35), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
+          tgt: tg, fov: 34, roll: -side * 0.025 * Math.sin(u1 * 3)
         };
       };
     } else {
+      const dTop = Math.max((b.r * 2.3 + 11) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
       pose = t => {
         const u1 = prog(t);
         const tg = [b.cx, b.cy, Z];
         return {
-          pos: orbitPos(tg, (b.r * 2.3 + 11) * dm, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
+          pos: orbitPos(tg, dTop, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
           tgt: tg, fov: 42, roll: 0
         };
       };
