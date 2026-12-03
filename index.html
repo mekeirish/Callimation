@@ -90,16 +90,6 @@
   color: transparent !important;
   transition: none !important;
 }
-.zoom-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  width: 100%;
-  max-width: 420px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #71717a;
-}
 .zoom-btn {
   min-width: 46px;
   min-height: 40px;
@@ -229,10 +219,10 @@
       border: 1px solid #2a2a30;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
     }
-    /* Première ligne : 5 boutons égaux. Deuxième ligne : Play, Spécial et Rendu, même style */
+    /* Première ligne : 6 boutons égaux. Deuxième ligne : Play, Spécial et Rendu, même style */
     .toolbar .tool-btn {
-      grid-column: span 12;
-      font-size: 10px;
+      grid-column: span 10;
+      font-size: 9.5px;
       letter-spacing: 0;
       gap: 5px;
       padding: 8px 1px;
@@ -551,26 +541,6 @@
       align-items: center;
       justify-content: center;
     }
-/* Play Spécial : plein écran, sur le fond d'origine de l'application */
-.special-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 300;
-  background: #121212;
-  touch-action: none;
-  overflow: hidden;
-  transition: opacity 0.6s ease;
-}
-.special-overlay.closing {
-  opacity: 0;
-}
-.special-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
 /* Aperçu : la même chaîne que l'export, rejouée à l'écran */
 .hd-preview {
   position: fixed;
@@ -821,6 +791,23 @@
 .grid-viewport.is-fullscreen .ruler-layer {
   display: none;
 }
+/* Bouton 4 : les trois copies tournées sont dessinées au-dessus de la grille */
+.four-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+.four-layer[hidden] {
+  display: none;
+}
+.grid.is-playing .four-layer,
+.grid-viewport.is-fullscreen .four-layer {
+  display: none;
+}
 .grid.is-playing .free-layer,
 .grid-viewport.is-fullscreen .free-layer {
   display: none;
@@ -1038,17 +1025,6 @@
       border-color: #ff8c00;
     }
 
-    .mini-grid {
-      display: grid;
-      grid-template-columns: repeat(10, minmax(0, 1fr));
-      grid-template-rows: repeat(10, minmax(0, 1fr));
-      gap: 1px;
-      width: 54px;
-      height: 54px;
-      background-color: #18181b;
-      padding: 2px;
-      border-radius: 4px;
-    }
 .mini-shape {
   width: 72px;
   height: 72px;
@@ -1151,28 +1127,6 @@
       opacity: 1;
       transform: translateY(0);
     }
-/* Projets (localStorage) */
-.projects-box {
-  width: 100%;
-  max-width: 420px;
-  background-color: #1a1a1e;
-  padding: 12px;
-  border-radius: 16px;
-  border: 1px solid #2a2a30;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.projects-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 12px;
-  color: #a1a1aa;
-  font-weight: 600;
-  padding: 0 2px;
-}
 .project-row {
   display: flex;
   gap: 8px;
@@ -1261,12 +1215,6 @@
   outline: none;
   user-select: text;
   -webkit-user-select: text;
-}
-.history-bar {
-  display: flex;
-  gap: 10px;
-  width: 100%;
-  max-width: 420px;
 }
 .project-list {
   display: flex;
@@ -1816,9 +1764,6 @@
 <div class="grid-viewport" id="gridViewport">
   <div class="grid" id="grid"></div>
 </div>
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
 
   <div class="toolbar" id="toolbar">
     <button class="tool-btn disabled" data-tool="normal" id="normalBtn">
@@ -1855,6 +1800,17 @@
     </svg>
   </div>
   <span>Règle</span>
+</button>
+<button class="tool-btn" id="fourBtn" aria-pressed="false">
+  <div class="play-icon">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+      <path d="M12 2l3.5 3.5L12 9 8.5 5.5z"></path>
+      <path d="M22 12l-3.5 3.5L15 12l3.5-3.5z"></path>
+      <path d="M12 22l-3.5-3.5L12 15l3.5 3.5z"></path>
+      <path d="M2 12l3.5-3.5L9 12l-3.5 3.5z"></path>
+    </svg>
+  </div>
+  <span>4</span>
 </button>
     <button class="tool-btn play-btn" id="playBtn">
       <div class="play-icon">
@@ -1916,8 +1872,6 @@
   </div>
   <span class="move-hint">Appui long sur un élément sélectionné, puis glissez pour déplacer toute la sélection.</span>
 </div>
-  <!-- supprimé : remplacé par la barre du haut -->
-  <!-- supprimé : remplacé par la barre du haut -->
 
   <div class="timeline-box">
     <div class="timeline-header">
@@ -1929,18 +1883,6 @@
     </div>
 <button class="proj-btn proj-btn-add" id="addOrderBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nouvel ordre de lecture</span></button>
   </div>
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-    <!-- supprimé : remplacé par la barre du haut -->
-  <!-- supprimé : remplacé par la barre du haut -->
-  <!-- supprimé : remplacé par la barre du haut -->
 <div class="options-overlay" id="optionsOverlay" hidden>
   <div class="options-sheet" role="dialog" aria-modal="true" aria-labelledby="optionsTitle">
     <div class="options-header">
@@ -3550,63 +3492,6 @@ function drawGroupShape(container, cells, occupied, materialKey) {
   paint(mat.edge, baseW);
   paint(gradient, baseW - edgeT * 2);
 }
-// Ordre de lecture d'une forme : le début, tout ce qui est collé à lui (couche par couche),
-// puis les carreaux isolés de la même forme. Aucun carreau n'est ajouté ni oublié.
-function getReadingOrder(group) {
-  const members = new Set(group.normalIndices);
-  members.delete(group.startIndex);
-  const ordered = [];
-  const seen = new Set();
-
-  // Voisins directs d'abord (haut, gauche, droite, bas), puis les diagonales
-  const offsets = [[-1, 0], [0, -1], [0, 1], [1, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]];
-
-  const neighborsOf = (idx) => {
-    const c = getCoords(idx);
-    const list = [];
-    offsets.forEach(o => {
-      const r = c.row + o[0];
-      const col = c.col + o[1];
-      if (r < 0 || r >= rows || col < 0 || col >= cols) return;
-      const n = r * cols + col;
-      if (members.has(n) && !seen.has(n)) list.push(n);
-    });
-    return list;
-  };
-
-  const walk = (root) => {
-    const queue = [root];
-    seen.add(root);
-    ordered.push(root);
-    for (let head = 0; head < queue.length; head++) {
-      neighborsOf(queue[head]).forEach(n => {
-        seen.add(n);
-        ordered.push(n);
-        queue.push(n);
-      });
-    }
-  };
-
-  walk(group.startIndex);
-
-  // Carreaux non collés au début : lus ensuite, le plus proche du début en premier
-  while (true) {
-    let best = -1;
-    let bestDist = Infinity;
-    members.forEach(i => {
-      if (seen.has(i)) return;
-      const d = getDistance(group.startIndex, i);
-      if (d < bestDist || (d === bestDist && i < best)) {
-        bestDist = d;
-        best = i;
-      }
-    });
-    if (best === -1) break;
-    walk(best);
-  }
-
-  return ordered;
-}
 
     function renderGrid() {
       cells.forEach(c => {
@@ -4186,10 +4071,6 @@ addOrderBtn.addEventListener('click', addReadingOrder);
       stopInk();
       updateAll();
     }
-function inkRand(seed) {
-  const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
-  return v - Math.floor(v);
-}
 const OPTIONS_KEY = 'grilleMultiDebuts.options.v1';
 
 // Facteur appliqué aux durées et aux pauses : plus petit = plus rapide
@@ -4864,9 +4745,6 @@ signatureLoad();
 
 const inkAudio = { ctx: null, master: null, reverb: null, noise: null };
 
-// Gamme pentatonique (sol la si ré mi) : le tracé monte puis redescend en notes douces
-const SOUND_SCALE = [783.99, 880, 987.77, 1174.66, 1318.51];
-const SOUND_PATTERN = [0, 1, 2, 3, 4, 3, 2, 1];
 
 function inkAudioInit() {
   if (!inkAudio.ctx) {
@@ -5010,30 +4888,6 @@ function inkSoundDot() {
   click.start(t, Math.random() * 1.5, 0.03);
 }
 
-function inkSoundForItem(s, it) {
-  // Un point = un début qu'aucun autre carreau ne prolonge
-  if (!s.soundInfo) {
-    const used = new Set();
-    s.plan.items.forEach(other => {
-      if (!other.isStart) other.froms.forEach(f => used.add(f));
-    });
-    s.soundInfo = { used: used, step: 0 };
-  }
-
-  if (it.isStart) {
-    s.soundInfo.step = 0;
-    if (inkOptions.dots && !s.soundInfo.used.has(it.to)) inkSoundDot();
-    return;
-  }
-
-  if (!inkOptions.strokes) return;
-
-  // Durée de maintien : jusqu'au carreau suivant, sinon le son s'éteint en fondu (pause entre deux formes)
-  const next = s.plan.items[it.seed];
-  const gap = next ? (next.t - it.t) / 1000 : 0.25;
-  inkSoundStroke(s.soundInfo.step, Math.min(gap, 0.35) + 0.04);
-  s.soundInfo.step++;
-}
 
 const optionsBtn = document.getElementById('optionsBtn');
 const optionsOverlay = document.getElementById('optionsOverlay');
@@ -7552,427 +7406,6 @@ function buildInkPlan(sequence, stepDelay, sequential) {
 
   return { items: items, end: end };
 }
-function drawInk(now) {
-  const s = ink.state;
-  if (!s) return;
-
-  // Chauffe : le navigateur termine la mise en page avant que l'horloge démarre
-  if (s.warm > 0) {
-    s.warm--;
-    ink.frame = requestAnimationFrame(drawInk);
-    return;
-  }
-
-  const ctx = s.ctx;
-  const cell = s.cell;
-  const items = s.plan.items;
-  const centers = s.centers;
-
-  // Textures (une par élément) : créées une seule fois par lecture
-  if (!s.gold) s.gold = createGoldInk(s);
-  const gold = s.gold;
-
-  // Horloge pilotée par les images : un à-coup met l'animation en pause au lieu de la faire sauter
-  const dt = s.prev === null ? 0 : Math.min(now - s.prev, 34);
-  s.prev = now;
-  s.clock += dt;
-  const tt = s.clock - INK_DELAY - PLAY_LEAD_MS;
-
-  // En plein écran, la production finale reste affichée jusqu'au double tap
-  const keepFinal = fs.active;
-  const holdEnd = s.plan.end + 1400;
-
-  if (!keepFinal && tt > holdEnd) {
-    stopPlayback();
-    return;
-  }
-
-  const clamp01 = v => Math.min(1, Math.max(0, v));
-
-  // Haptique + son + frise : suit le carreau en cours de tracé
-  let idx = -1;
-  for (let i = 0; i < items.length; i++) {
-    if (items[i].t <= tt) idx = i;
-    else break;
-  }
-  if (idx > s.lastIdx) {
-    // Un son par carreau atteint (on ignore ceux dépassés de plus de 250 ms après un à-coup)
-    for (let i = s.lastIdx + 1; i <= idx; i++) {
-      if (tt - items[i].t < 250) inkSoundForItem(s, items[i]);
-    }
-    s.lastIdx = idx;
-    if (navigator.vibrate) navigator.vibrate(6);
-    if (s.lastGroup !== items[idx].groupId) {
-      s.lastGroup = items[idx].groupId;
-      renderTimeline(s.lastGroup);
-    }
-  }
-
-// Le centre dépasse un carreau : deux carreaux voisins ne laissent jamais de fente
-const baseW = cell * 1.3 * thicknessFactor();
-  const edgeT = cell * 0.13;
-
-  // Un trait sur une couche donnée, avec un léger décalage (relief) et une largeur relative
-  const stroke = (c, a, e, w, style, off) => {
-    c.strokeStyle = style;
-    c.lineWidth = w;
-    c.beginPath();
-    c.moveTo(a.x + off, a.y + off);
-    c.lineTo(e.x + off, e.y + off);
-    c.stroke();
-  };
-
-  // Corps ciselé dans la texture de l'élément : ombre (bas-droite), lumière (haut-gauche), puis cœur poli
-  const paintShade = (c, a, e, bw, st) => stroke(c, a, e, bw, st.dark, bw * 0.06);
-  const paintLight = (c, a, e, bw, st) => stroke(c, a, e, bw, st.light, -bw * 0.06);
-  const paintCore = (c, a, e, bw, st) => {
-    stroke(c, a, e, bw * 0.84, st.body, 0);
-    c.globalAlpha = 0.35;
-    stroke(c, a, e, bw * 0.84, st.grain, 0);
-    c.globalAlpha = 1;
-  };
-
-  // Carreaux terminés : dessinés une seule fois dans les couches de cache (une couche par effet)
-  while (s.settled < items.length) {
-    const it = items[s.settled];
-    if (tt - it.t < it.dur) break;
-    const b = centers[it.to];
-    const st = gold.styleOf(it.groupId);
-    const kk = it.k || 1;
-
-    it.froms.forEach(fi => {
-      const a = centers[fi];
-      const end = { x: fi === it.to ? a.x + 0.01 : b.x, y: b.y };
-      const bw = (baseW - edgeT * 2) * kk;
-
-      s.edgeLayer.ctx.strokeStyle = st.mat.edge;
-      s.edgeLayer.ctx.lineWidth = baseW * kk;
-      s.edgeLayer.ctx.beginPath();
-      s.edgeLayer.ctx.moveTo(a.x, a.y);
-      s.edgeLayer.ctx.lineTo(end.x, end.y);
-      s.edgeLayer.ctx.stroke();
-
-      paintShade(gold.shade.ctx, a, end, bw, st);
-      paintLight(gold.light2.ctx, a, end, bw, st);
-      paintCore(gold.layer.ctx, a, end, bw, st);
-    });
-
-    s.settled++;
-  }
-
-  // Carreaux en cours de tracé : la pointe est très fine puis le trait s'épaissit
-  const live = [];
-  for (let i = s.settled; i < items.length; i++) {
-    const it = items[i];
-    if (it.t > tt) break;
-    const p = clamp01((tt - it.t) / it.dur);
-    const e = 1 - Math.pow(1 - p, 3);
-    const b = centers[it.to];
-    const kk = it.k || 1;
-    const segs = it.froms.map(fi => {
-      const a = centers[fi];
-      const same = fi === it.to;
-      return {
-        a: a,
-        tip: {
-          x: a.x + (same ? 0.01 : (b.x - a.x) * e),
-          y: a.y + (same ? 0 : (b.y - a.y) * e)
-        }
-      };
-    });
-    const w = baseW * kk * (0.15 + 0.85 * (1 - Math.pow(1 - p, 4)));
-    const edge = Math.min(edgeT * kk, w * 0.2);
-    live.push({
-      segs: segs,
-      tip: segs[0].tip,
-      p: p,
-      w: w,
-      kk: kk,
-      bw: Math.max(w - edge * 2, 0.5),
-      st: gold.styleOf(it.groupId)
-    });
-  }
-
-  ctx.clearRect(s.rx, s.ry, s.rw, s.rh);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-
-  // Ordre : liserés, ombre, lumière, cœur poli (chaque couche entière avant la suivante)
-  ctx.drawImage(s.edgeLayer.canvas, s.rx, s.ry, s.rw, s.rh);
-  live.forEach(g => g.segs.forEach(seg => stroke(ctx, seg.a, seg.tip, g.w, g.st.mat.edge, 0)));
-
-  ctx.drawImage(gold.shade.canvas, s.rx, s.ry, s.rw, s.rh);
-  live.forEach(g => g.segs.forEach(seg => paintShade(ctx, seg.a, seg.tip, g.bw, g.st)));
-
-  ctx.drawImage(gold.light2.canvas, s.rx, s.ry, s.rw, s.rh);
-  live.forEach(g => g.segs.forEach(seg => paintLight(ctx, seg.a, seg.tip, g.bw, g.st)));
-
-  ctx.drawImage(gold.layer.canvas, s.rx, s.ry, s.rw, s.rh);
-  live.forEach(g => g.segs.forEach(seg => paintCore(ctx, seg.a, seg.tip, g.bw, g.st)));
-
-  // Reflet qui balaie la forme (uniquement là où il y a de la matière)
-  const pos = ((Math.max(tt, 0) * 0.00035) % 1.5) - 0.25;
-  const sweep = ctx.createLinearGradient(
-    s.rx + s.rw * (pos - 0.22), s.ry,
-    s.rx + s.rw * (pos + 0.22), s.ry + s.rh * 0.3
-  );
-  sweep.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  sweep.addColorStop(0.5, 'rgba(' + gold.sweep + ', 0.3)');
-  sweep.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.globalCompositeOperation = 'source-atop';
-  ctx.fillStyle = sweep;
-  ctx.fillRect(s.rx, s.ry, s.rw, s.rh);
-
-  // Lueur à la pointe du trait en cours, dans la teinte de son élément
-  ctx.globalCompositeOperation = 'lighter';
-  live.forEach(g => {
-    const k = 1 - g.p;
-    const r = cell * (0.55 + 0.35 * k) * g.kk;
-    const glow = ctx.createRadialGradient(g.tip.x, g.tip.y, 0, g.tip.x, g.tip.y, r);
-    glow.addColorStop(0, 'rgba(' + g.st.mat.glow[0] + ', ' + (0.15 + 0.6 * k).toFixed(3) + ')');
-    glow.addColorStop(1, 'rgba(' + g.st.mat.glow[1] + ', 0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(g.tip.x, g.tip.y, r, 0, Math.PI * 2);
-    ctx.fill();
-  });
-  ctx.globalCompositeOperation = 'source-over';
-
-  // Halo autour de l'œuvre terminée (appliqué une seule fois)
-  const finished = tt > s.plan.end;
-  if (finished !== !!s.haloOn) {
-    s.haloOn = finished;
-    s.canvas.style.transition = 'filter 0.9s ease';
-    s.canvas.style.filter = finished
-      ? 'drop-shadow(0 0 ' + Math.round(cell * 0.5) + 'px rgba(' + gold.halo + ', 0.35))'
-      : '';
-  }
-
-  // Fondu final (hors plein écran) avant le retour à la grille
-  s.canvas.style.opacity = keepFinal ? 1 : clamp01((holdEnd - tt) / 450);
-
-  ink.frame = requestAnimationFrame(drawInk);
-}
-function createGoldInk(s) {
-  const x0 = s.rx;
-  const y0 = s.ry;
-  const w = s.rw;
-  const h = s.rh;
-
-  const makeGradient = (colors) => {
-    const g = s.ctx.createLinearGradient(x0, y0, x0 + w, y0 + h);
-    colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color));
-    return g;
-  };
-
-  // Une texture par élément : styles créés à la demande, une seule fois par lecture
-  const styles = {};
-  const styleFor = (key) => {
-    if (styles[key]) return styles[key];
-    const mat = INK_MATERIALS[key] || INK_MATERIALS[defaultMaterial()];
-
-    // Grain de métal brossé : petite tuile de stries fines, teintée selon la matière
-    const tile = document.createElement('canvas');
-    tile.width = 512;
-    tile.height = 512;
-    const tctx = tile.getContext('2d');
-    let seed = 20240611;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-
-    tctx.lineWidth = 1;
-    for (let i = 0; i < 2200; i++) {
-      const isLight = rand() > 0.5;
-      const a = 0.04 + rand() * 0.12;
-      tctx.strokeStyle = isLight
-        ? 'rgba(' + mat.grain[0] + ', ' + a.toFixed(3) + ')'
-        : 'rgba(' + mat.grain[1] + ', ' + a.toFixed(3) + ')';
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const len = 40 + rand() * 160;
-      const slope = (rand() - 0.5) * 4;
-      tctx.beginPath();
-      tctx.moveTo(x, y);
-      tctx.lineTo(x + len, y + slope);
-      tctx.stroke();
-    }
-
-    const grain = s.ctx.createPattern(tile, 'repeat');
-    if (grain && grain.setTransform) {
-      grain.setTransform(new DOMMatrix().scale(s.cell / 90));
-    }
-
-    styles[key] = {
-      mat: mat,
-      body: makeGradient(mat.body),
-      dark: makeGradient(mat.dark),
-      light: makeGradient(mat.light),
-      grain: grain
-    };
-    return styles[key];
-  };
-
-  // Texture de chaque élément, et teinte commune du reflet et du halo (neutre si les textures diffèrent)
-  const keyById = {};
-  const used = new Set();
-  groups.forEach(g => {
-    keyById[g.id] = materialOf(g);
-    used.add(keyById[g.id]);
-  });
-  const only = used.size === 1 ? INK_MATERIALS[Array.from(used)[0]] : null;
-
-  // Couches des carreaux terminés (même repère que la couche de corps)
-  const makeLayer = () => {
-    const layerCanvas = document.createElement('canvas');
-    layerCanvas.width = s.bodyLayer.canvas.width;
-    layerCanvas.height = s.bodyLayer.canvas.height;
-    const layerCtx = layerCanvas.getContext('2d');
-    layerCtx.setTransform(s.bodyLayer.ctx.getTransform());
-    layerCtx.lineCap = 'round';
-    layerCtx.lineJoin = 'round';
-    return { canvas: layerCanvas, ctx: layerCtx };
-  };
-
-  return {
-    styleOf: id => styleFor(keyById[id] || defaultMaterial()),
-    sweep: only ? only.sweep : '255, 250, 235',
-    halo: only ? only.halo : '255, 220, 160',
-    shade: makeLayer(),
-    light2: makeLayer(),
-    layer: makeLayer()
-  };
-}
-function startInk(sequence, stepDelay) {
-  stopInk();
-  const token = ++ink.token;
-  whenFullscreenSettled(() => {
-    if (token !== ink.token || !isPlaying) return;
-    beginInk(sequence, stepDelay);
-  });
-}
-function beginInk(sequence, stepDelay) {
-  const size = gridEl.clientWidth;
-  const pad = 8;
-  const cell = (size - pad * 2) / cols;
-
-  const centers = [];
-  for (let i = 0; i < totalCells; i++) {
-    const c = getCoords(i);
-    centers.push({ x: pad + (c.col + 0.5) * cell, y: pad + (c.row + 0.5) * cell });
-  }
-  // Carreaux des objets libres (indices virtuels, positions décimales)
-  groups.forEach(g => {
-    if (!g.free) return;
-    [g.startIndex].concat(g.normalIndices).forEach(v => {
-      const c = getCoords(v);
-      centers[v] = { x: pad + (c.col + 0.5) * cell, y: pad + (c.row + 0.5) * cell };
-    });
-  });
-
-  const plan = buildInkPlan(sequence, stepDelay);
-
-  // Le canvas ne couvre que la partie dessinée (+ marge pour la lueur et le reflet)
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  plan.items.forEach(it => {
-    const c = centers[it.to];
-    minX = Math.min(minX, c.x);
-    maxX = Math.max(maxX, c.x);
-    minY = Math.min(minY, c.y);
-    maxY = Math.max(maxY, c.y);
-  });
-  if (!isFinite(minX)) {
-    minX = 0;
-    minY = 0;
-    maxX = size;
-    maxY = size;
-  }
-  // Un objet libre agrandi a des traits plus épais
-  const margin = cell * 1.5 * Math.max(1, ...plan.items.map(it => it.k || 1));
-  const rx = Math.max(0, minX - margin);
-  const ry = Math.max(0, minY - margin);
-  const rw = Math.max(1, Math.min(size, maxX + margin) - rx);
-  const rh = Math.max(1, Math.min(size, maxY + margin) - ry);
-
-  // Résolution adaptée au zoom réel à l'écran (net même très zoomé)
-  const eff = view.scale * getRotationFit();
-  const ps = Math.max(0.5, Math.min((window.devicePixelRatio || 1) * Math.max(1, eff), 2048 / Math.max(rw, rh)));
-  const pw = Math.max(1, Math.ceil(rw * ps));
-  const ph = Math.max(1, Math.ceil(rh * ps));
-
-  const setup = (target) => {
-    target.setTransform(ps, 0, 0, ps, -rx * ps, -ry * ps);
-    target.lineCap = 'round';
-    target.lineJoin = 'round';
-  };
-
-  const makeLayer = () => {
-    const layerCanvas = document.createElement('canvas');
-    layerCanvas.width = pw;
-    layerCanvas.height = ph;
-    const layerCtx = layerCanvas.getContext('2d');
-    setup(layerCtx);
-    return { canvas: layerCanvas, ctx: layerCtx };
-  };
-
-  const makeGradient = (target) => {
-    const gradient = target.createLinearGradient(rx, ry, rx + rw, ry + rh);
-    gradient.addColorStop(0, '#ffb44d');
-    gradient.addColorStop(0.5, '#ff8c00');
-    gradient.addColorStop(1, '#e8590c');
-    return gradient;
-  };
-
-  const canvas = document.createElement('canvas');
-  canvas.width = pw;
-  canvas.height = ph;
-  canvas.style.cssText = 'position:absolute;pointer-events:none;'
-    + 'left:' + (rx / size * 100) + '%;top:' + (ry / size * 100) + '%;'
-    + 'width:' + (rw / size * 100) + '%;height:' + (rh / size * 100) + '%;';
-  gridEl.appendChild(canvas);
-
-  const ctx = canvas.getContext('2d');
-  setup(ctx);
-
-  // Couches de cache : les carreaux terminés y sont dessinés une seule fois
-  const edgeLayer = makeLayer();
-  edgeLayer.ctx.strokeStyle = '#c2510a';
-  const bodyLayer = makeLayer();
-  bodyLayer.ctx.strokeStyle = makeGradient(bodyLayer.ctx);
-
-  // La frise est mise à jour avant le départ de l'horloge, jamais pendant le premier tracé
-  const firstGroup = plan.items.length ? plan.items[0].groupId : null;
-  if (firstGroup !== null) renderTimeline(firstGroup);
-
-  ink.canvas = canvas;
-  ink.state = {
-    canvas: canvas,
-    ctx: ctx,
-    size: size,
-    pad: pad,
-    cell: cell,
-    centers: centers,
-    plan: plan,
-    rx: rx,
-    ry: ry,
-    rw: rw,
-    rh: rh,
-    edgeLayer: edgeLayer,
-    bodyLayer: bodyLayer,
-    gradient: makeGradient(ctx),
-    settled: 0,
-    clock: 0,
-    prev: null,
-    warm: 2,
-    lastIdx: -1,
-    lastGroup: firstGroup
-  };
-  ink.frame = requestAnimationFrame(drawInk);
-}
 function stopInk() {
   ink.token = (ink.token || 0) + 1;
   if (ink.frame) cancelAnimationFrame(ink.frame);
@@ -8078,47 +7511,6 @@ function fitFullscreenView() {
   view.x = target.x - k * c.x - half * view.scale;
   view.y = target.y - k * c.y - half * view.scale;
 }
-function enterFullscreen(sequence) {
-  if (fs.active) return;
-  fs.active = true;
-  fs.box = null;
-
-  // Boîte (en carreaux) de la partie dessinée
-  if (sequence && sequence.length) {
-    let minCol = Infinity;
-    let maxCol = -Infinity;
-    let minRow = Infinity;
-    let maxRow = -Infinity;
-    sequence.forEach(item => {
-      const c = getCoords(item.cellIndex);
-      minCol = Math.min(minCol, c.col);
-      maxCol = Math.max(maxCol, c.col);
-      minRow = Math.min(minRow, c.row);
-      maxRow = Math.max(maxRow, c.row);
-    });
-    fs.box = { minCol: minCol, maxCol: maxCol, minRow: minRow, maxRow: maxRow };
-  }
-
-  view.scale = 1;
-  view.x = 0;
-  view.y = 0;
-  viewportEl.classList.add('is-fullscreen');
-  applyView(false);
-
-  const request = viewportEl.requestFullscreen || viewportEl.webkitRequestFullscreen;
-  if (request) {
-    // Le dessin attendra que la fenêtre ait fini de se redimensionner
-    fs.settling = true;
-    clearTimeout(fs.settleTimer);
-    fs.settleTimer = setTimeout(settleFullscreen, 900);
-    try {
-      const result = request.call(viewportEl);
-      if (result && result.catch) result.catch(settleFullscreen);
-    } catch (err) {
-      settleFullscreen();
-    }
-  }
-}
 function exitFullscreen() {
   if (!fs.active) return;
   fs.active = false;
@@ -8151,13 +7543,6 @@ function settleFullscreen() {
   const waiters = fs.waiters;
   fs.waiters = [];
   waiters.forEach(cb => cb());
-}
-function whenFullscreenSettled(cb) {
-  if (!fs.settling) {
-    cb();
-    return;
-  }
-  fs.waiters.push(cb);
 }
 function onFullscreenChange() {
   const current = document.fullscreenElement || document.webkitFullscreenElement;
@@ -8990,6 +8375,7 @@ rotateBtn.addEventListener('click', () => {
   if (navigator.vibrate) navigator.vibrate(10);
 });
 // ===== Règle : un carré vert se déplace de carreau en carreau ; deux lignes droites (horizontale et verticale) passent par lui, même quand la grille tourne =====
+const four = { on: false, scale: 0 };
 const ruler = { on: false, col: Math.floor(cols / 2), row: Math.floor(rows / 2), dragging: false, raf: 0, lastX: null, lastY: null };
 const rulerBtn = document.getElementById('rulerBtn');
 const rulerLayer = document.createElement('div');
@@ -9012,31 +8398,59 @@ rulerLines.appendChild(rulerV);
 rulerLines.appendChild(rulerH);
 viewportEl.appendChild(rulerLines);
 
-// Position du carreau (col, row) dans le repère de la grille
-function rulerCellBox(col, row) {
-  const cell = cells[row * cols + col];
-  return { x: cell.offsetLeft, y: cell.offsetTop, w: cell.offsetWidth, h: cell.offsetHeight };
+// Géométrie exacte de la grille dans son propre repère (avec décimales).
+// offsetLeft / offsetWidth sont arrondis à l'entier : sur 80 carreaux l'erreur cumulée atteint plusieurs carreaux.
+function rulerGeo() {
+  const a = cells[0].getBoundingClientRect();
+  const z = cells[cells.length - 1].getBoundingClientRect();
+  const pa = freeClientToGrid(a.left + a.width / 2, a.top + a.height / 2);
+  const pz = freeClientToGrid(z.left + z.width / 2, z.top + z.height / 2);
+  if (!pa || !pz) {
+    // Repli (grille masquée) : mesure entière
+    const c0 = cells[0];
+    const c1 = cells[cols + 1];
+    const px = c1.offsetLeft - c0.offsetLeft;
+    const py = c1.offsetTop - c0.offsetTop;
+    return { x0: c0.offsetLeft, y0: c0.offsetTop, px: px, py: py, w: c0.offsetWidth, h: c0.offsetHeight };
+  }
+  const style = getComputedStyle(gridEl);
+  const gapX = parseFloat(style.columnGap) || 0;
+  const gapY = parseFloat(style.rowGap) || 0;
+  const px = (pz.x - pa.x) / (cols - 1);
+  const py = (pz.y - pa.y) / (rows - 1);
+  const w = px - gapX;
+  const h = py - gapY;
+  return { x0: pa.x - w / 2, y0: pa.y - h / 2, px: px, py: py, w: w, h: h };
 }
 
-// Place le carré sur son carreau
+// Position du carreau (col, row) dans le repère de la grille
+function rulerCellBox(col, row, geo) {
+  const g = geo || rulerGeo();
+  return { x: g.x0 + col * g.px, y: g.y0 + row * g.py, w: g.w, h: g.h };
+}
+
+// Place le carré sur son carreau (il sert aussi de centre au bouton 4)
 function rulerRender() {
-  if (!ruler.on) return;
+  if (!ruler.on && !four.on) return;
   const b = rulerCellBox(ruler.col, ruler.row);
   rulerHandle.style.left = b.x + 'px';
   rulerHandle.style.top = b.y + 'px';
   rulerHandle.style.width = b.w + 'px';
   rulerHandle.style.height = b.h + 'px';
   ruler.lastX = null;
+  fourDraw();
 }
 
 // Les lignes suivent le centre du carré à l'écran, image par image (zoom, déplacement et rotation compris)
 function rulerLoop() {
-  if (!ruler.on) {
+  if (!ruler.on && !four.on) {
     ruler.raf = 0;
     return;
   }
   const hidden = gridEl.classList.contains('is-playing') || viewportEl.classList.contains('is-fullscreen');
-  rulerLines.hidden = hidden;
+  rulerLines.hidden = hidden || !ruler.on;
+  // Zoom changé : les copies sont redessinées plus nettes
+  if (four.on && four.scale !== view.scale) fourDraw();
   if (!hidden) {
     const r = rulerHandle.getBoundingClientRect();
     const v = viewportEl.getBoundingClientRect();
@@ -9056,25 +8470,27 @@ function rulerLoop() {
 function rulerCellAt(clientX, clientY) {
   const p = freeClientToGrid(clientX, clientY);
   if (!p) return null;
-  const first = rulerCellBox(0, 0);
-  const next = rulerCellBox(1, 1);
-  const pitchX = next.x - first.x;
-  const pitchY = next.y - first.y;
-  const col = Math.round((p.x - first.x - first.w / 2) / pitchX);
-  const row = Math.round((p.y - first.y - first.h / 2) / pitchY);
+  const g = rulerGeo();
+  const col = Math.round((p.x - g.x0 - g.w / 2) / g.px);
+  const row = Math.round((p.y - g.y0 - g.h / 2) / g.py);
   return { col: Math.max(0, Math.min(cols - 1, col)), row: Math.max(0, Math.min(rows - 1, row)) };
+}
+
+// Le carré est visible si la règle ou le bouton 4 est actif ; les lignes seulement avec la règle
+function rulerRefresh() {
+  rulerLayer.hidden = !(ruler.on || four.on);
+  rulerLines.hidden = !ruler.on;
+  if (ruler.on || four.on) {
+    rulerRender();
+    if (!ruler.raf) ruler.raf = requestAnimationFrame(rulerLoop);
+  }
 }
 
 function rulerSet(on) {
   ruler.on = on;
-  rulerLayer.hidden = !on;
-  rulerLines.hidden = !on;
   rulerBtn.classList.toggle('ruler-on', on);
   rulerBtn.setAttribute('aria-pressed', String(on));
-  if (on) {
-    rulerRender();
-    if (!ruler.raf) ruler.raf = requestAnimationFrame(rulerLoop);
-  }
+  rulerRefresh();
 }
 
 rulerBtn.addEventListener('click', () => {
@@ -9109,6 +8525,84 @@ rulerHandle.addEventListener('click', (e) => e.stopPropagation());
 
 if (typeof ResizeObserver !== 'undefined') new ResizeObserver(rulerRender).observe(gridEl);
 window.addEventListener('resize', rulerRender);
+// ===== Bouton 4 : la forme est reproduite trois fois par rotation de 90° autour du carré vert (jamais de miroir) =====
+const fourBtn = document.getElementById('fourBtn');
+const fourLayer = document.createElement('canvas');
+fourLayer.className = 'four-layer';
+fourLayer.hidden = true;
+gridEl.appendChild(fourLayer);
+
+// Rotation d'un carreau autour du centre (pc, pr) : k quarts de tour
+function fourRotate(c, r, pc, pr, k) {
+  const dc = c - pc;
+  const dr = r - pr;
+  if (k === 1) return [pc - dr, pr + dc];
+  if (k === 2) return [pc - dc, pr - dr];
+  return [pc + dr, pr - dc];
+}
+
+function fourDraw() {
+  if (!four.on) {
+    fourLayer.hidden = true;
+    return;
+  }
+  fourLayer.hidden = false;
+  const W = gridEl.clientWidth;
+  const H = gridEl.clientHeight;
+  // Définition adaptée au zoom pour rester nette
+  four.scale = view.scale;
+  const ratio = Math.min(4096 / Math.max(W, H), Math.max(1, window.devicePixelRatio || 1) * Math.max(1, view.scale));
+  fourLayer.width = Math.round(W * ratio);
+  fourLayer.height = Math.round(H * ratio);
+  const ctx = fourLayer.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+
+  // Géométrie exacte (décimales) : les copies tombent pile sur les carreaux
+  const geo = rulerGeo();
+
+  // Carreaux de la forme : les Débuts gardent la couleur de leur ordre
+  const normals = [];
+  const starts = [];
+  groups.forEach(g => {
+    if (g.free) return;
+    g.normalIndices.forEach(i => normals.push(i));
+    if (!g.loose) starts.push({ index: g.startIndex, color: orderColor(g.ord) });
+  });
+
+  function paintList(list, colorOf) {
+    list.forEach(item => {
+      const index = typeof item === 'number' ? item : item.index;
+      const col = index % cols;
+      const row = Math.floor(index / cols);
+      ctx.fillStyle = colorOf(item);
+      for (let k = 1; k <= 3; k++) {
+        const p = fourRotate(col, row, ruler.col, ruler.row, k);
+        if (p[0] < 0 || p[1] < 0 || p[0] >= cols || p[1] >= rows) continue;
+        ctx.fillRect(geo.x0 + p[0] * geo.px, geo.y0 + p[1] * geo.py, geo.w, geo.h);
+      }
+    });
+  }
+  ctx.globalAlpha = 0.9;
+  paintList(normals, () => '#ff8c00');
+  paintList(starts, item => item.color);
+  ctx.globalAlpha = 1;
+}
+
+fourBtn.addEventListener('click', () => {
+  four.on = !four.on;
+  fourBtn.classList.toggle('ruler-on', four.on);
+  fourBtn.setAttribute('aria-pressed', String(four.on));
+  fourDraw();
+  rulerRefresh();
+  if (navigator.vibrate) navigator.vibrate(10);
+});
+
+// Les copies se mettent à jour dès que la grille est redessinée (ajout, gomme, déplacement, annuler…)
+const fourRenderGridBase = renderGrid;
+renderGrid = function () {
+  fourRenderGridBase.apply(this, arguments);
+  fourDraw();
+};
 // Double tap (ou double clic) en plein écran : retour à l'affichage normal
 viewportEl.addEventListener('pointerup', (e) => {
   if (!fs.active) return;
@@ -10370,18 +9864,6 @@ const specialUi = {
 // Seconde de préparation : arrière-plan vide avant le début de l'animation (modes normal et Spécial)
 const PLAY_LEAD_MS = 1000;
 
-function specialSizeCanvas() {
-  const u = specialUi;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  let w = Math.max(2, Math.round(u.overlay.clientWidth * dpr));
-  let h = Math.max(2, Math.round(u.overlay.clientHeight * dpr));
-  const k = Math.min(1, Math.sqrt(2400000 / (w * h)));
-  w = Math.max(2, Math.round(w * k));
-  h = Math.max(2, Math.round(h * k));
-  u.canvas.width = w;
-  u.canvas.height = h;
-  return { w: w, h: h };
-}
 
 // ----- Sons : harpe de cristal, coussin de soie, clochettes, cascade finale, souffle entre les plans -----
 // Chaque son respecte les options de l'utilisateur : points, tracés ; les sons d'ambiance (souffle, cascade) exigent les deux
@@ -10584,27 +10066,6 @@ function specialPlaySounds(prevT, T) {
   }
 }
 
-// ----- Boucle -----
-function specialFrame(now) {
-  const u = specialUi;
-  if (!u.overlay) return;
-  const dt = Math.min(0.05, Math.max(0, (now - u.last) / 1000));
-  u.last = now;
-
-  const prev = u.T;
-  u.T += dt;
-
-  // Comme l'animation normale : à la fin, le film s'efface tout seul et rend la main
-  if (!u.closing && u.T >= u.cin.total + 0.8) {
-    u.closing = true;
-    u.overlay.classList.add('closing');
-    setTimeout(closeSpecial, 600);
-  }
-
-  specialPlaySounds(prev, u.T);
-  u.renderer.render(u.T, dt);
-  u.raf = requestAnimationFrame(specialFrame);
-}
 
 function specialRestart(at) {
   const u = specialUi;
@@ -10620,82 +10081,7 @@ function specialRestart(at) {
   u.chimed = at >= u.cin.sched.planStart + 0.9;
 }
 
-function closeSpecial() {
-  const u = specialUi;
-  if (!u.overlay) return;
-  cancelAnimationFrame(u.raf);
-  clearTimeout(u.resizeTimer);
-  window.removeEventListener('resize', u.onResize);
-  document.removeEventListener('keydown', u.onKey);
-  try { u.renderer.dispose(); } catch (err) { }
-  u.overlay.remove();
-  u.overlay = null;
-  u.canvas = null;
-  u.renderer = null;
-  u.cin = null;
-  u.data = null;
-}
 
-function openSpecial() {
-  const u = specialUi;
-  if (u.overlay) return;
-  if (isPlaying) stopPlayback();
-
-  const data = specialBuildData();
-  if (!data) {
-    showToast("Placez d'abord un carreau Début");
-    return;
-  }
-
-  const overlay = document.createElement('div');
-  overlay.className = 'special-overlay';
-  overlay.innerHTML = '<canvas class="special-canvas"></canvas>';
-  document.body.appendChild(overlay);
-
-  u.overlay = overlay;
-  u.canvas = overlay.querySelector('.special-canvas');
-  u.data = data;
-
-  const size = specialSizeCanvas();
-  try {
-    u.cin = specialCompile(data, size.w / size.h);
-    u.renderer = new SpecialRenderer(u.canvas, u.cin);
-  } catch (err) {
-    overlay.remove();
-    u.overlay = null;
-    showToast('Play Spécial indisponible sur cet appareil (WebGL2 requis)');
-    return;
-  }
-
-  // Image propre : ni poussières, ni étincelles, ni taches lumineuses
-  u.renderer.updateSparks = function () { this.tips = []; };
-  u.renderer.fillPoints = function () { return 0; };
-
-  // Le film démarre une seconde avant son temps zéro : arrière-plan vide, le temps de se préparer
-  specialRestart(-PLAY_LEAD_MS / 1000);
-  if (specialSoundsOn()) inkAudioInit();
-
-  // Un toucher n'importe où arrête le film (comme l'animation normale)
-  overlay.addEventListener('click', closeSpecial);
-
-  u.onKey = e => { if (e.key === 'Escape') closeSpecial(); };
-  document.addEventListener('keydown', u.onKey);
-
-  u.onResize = () => {
-    clearTimeout(u.resizeTimer);
-    u.resizeTimer = setTimeout(() => {
-      if (!u.overlay) return;
-      const s = specialSizeCanvas();
-      u.cin = specialCompile(u.data, s.w / s.h);
-      u.renderer.cin = u.cin;
-      u.renderer.resize(s.w, s.h);
-    }, 200);
-  };
-  window.addEventListener('resize', u.onResize);
-
-  u.last = performance.now();
-  u.raf = requestAnimationFrame(specialFrame);
-}
 
 // Déplacer au doigt : appui long sur un Début (ou sur un élément en mode Déplacer), puis glisser (aimanté aux carreaux)
 const DRAG_HOLD_MS = 450;
