@@ -137,12 +137,12 @@
       background-color: #10b981;
       color: #06281e;
     }
-    /* Couleur du Début selon son ordre de lecture (l'ordre 1 reste vert) */
-    .cell.start.ord-1 { background-color: #f59e0b; color: #2b1a00; }
-    .cell.start.ord-2 { background-color: #38bdf8; color: #06202e; }
-    .cell.start.ord-3 { background-color: #f472b6; color: #3a0a21; }
-    .cell.start.ord-4 { background-color: #a78bfa; color: #1d1040; }
-    .cell.start.ord-5 { background-color: #f87171; color: #3a0b0b; }
+    /* Tous les Débuts restent verts, quel que soit leur ordre de lecture : ils se distinguent des carreaux normaux (orange) */
+    .cell.start.ord-1,
+    .cell.start.ord-2,
+    .cell.start.ord-3,
+    .cell.start.ord-4,
+    .cell.start.ord-5 { background-color: #10b981; color: #06281e; }
 
     .cell.normal.auto-end {
       box-shadow: inset 0 0 0 2px #ef4444;
@@ -807,6 +807,38 @@
 .grid.is-playing .four-layer,
 .grid-viewport.is-fullscreen .four-layer {
   display: none;
+}
+#fourBtn {
+  position: relative;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.four-lock {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 16px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: #04130d;
+  color: #10b981;
+  pointer-events: none;
+}
+.four-lock[hidden] {
+  display: none;
+}
+.four-lock svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .grid.is-playing .free-layer,
 .grid-viewport.is-fullscreen .free-layer {
@@ -8375,7 +8407,7 @@ rotateBtn.addEventListener('click', () => {
   if (navigator.vibrate) navigator.vibrate(10);
 });
 // ===== Règle : un carré vert se déplace de carreau en carreau ; deux lignes droites (horizontale et verticale) passent par lui, même quand la grille tourne =====
-const four = { on: false, scale: 0 };
+const four = { on: false, locked: false, scale: 0 };
 const ruler = { on: false, col: Math.floor(cols / 2), row: Math.floor(rows / 2), dragging: false, raf: 0, lastX: null, lastY: null };
 const rulerBtn = document.getElementById('rulerBtn');
 const rulerLayer = document.createElement('div');
@@ -8527,6 +8559,15 @@ if (typeof ResizeObserver !== 'undefined') new ResizeObserver(rulerRender).obser
 window.addEventListener('resize', rulerRender);
 // ===== Bouton 4 : la forme est reproduite trois fois par rotation de 90° autour du carré vert (jamais de miroir) =====
 const fourBtn = document.getElementById('fourBtn');
+const fourPress = { timer: 0, fired: false, x: 0, y: 0 };
+const FOUR_HOLD_MS = 500;
+
+// Petit cadenas sur le bouton quand le centre est verrouillé
+const fourLock = document.createElement('span');
+fourLock.className = 'four-lock';
+fourLock.hidden = true;
+fourLock.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path></svg>';
+fourBtn.appendChild(fourLock);
 const fourLayer = document.createElement('canvas');
 fourLayer.className = 'four-layer';
 fourLayer.hidden = true;
@@ -8566,7 +8607,7 @@ function fourDraw() {
   groups.forEach(g => {
     if (g.free) return;
     g.normalIndices.forEach(i => normals.push(i));
-    if (!g.loose) starts.push({ index: g.startIndex, color: orderColor(g.ord) });
+    if (!g.loose) starts.push({ index: g.startIndex, color: '#10b981' });
   });
 
   function paintList(list, colorOf) {
@@ -8588,8 +8629,51 @@ function fourDraw() {
   ctx.globalAlpha = 1;
 }
 
+// Verrouillé : le carré vert disparaît (les lignes de la règle et les copies restent) et le centre ne peut plus bouger
+function fourApplyLock() {
+  const locked = four.on && four.locked;
+  fourBtn.classList.toggle('four-locked', locked);
+  fourLock.hidden = !locked;
+  rulerHandle.style.visibility = locked ? 'hidden' : '';
+}
+
+// Appui long sur le 4 actif : verrouille / déverrouille
+fourBtn.addEventListener('pointerdown', (e) => {
+  if (!four.on) return;
+  fourPress.fired = false;
+  fourPress.x = e.clientX;
+  fourPress.y = e.clientY;
+  clearTimeout(fourPress.timer);
+  fourPress.timer = setTimeout(() => {
+    fourPress.fired = true;
+    four.locked = !four.locked;
+    fourApplyLock();
+    showToast(four.locked ? 'Centre verrouillé' : 'Centre déverrouillé');
+    if (navigator.vibrate) navigator.vibrate(30);
+  }, FOUR_HOLD_MS);
+});
+fourBtn.addEventListener('pointermove', (e) => {
+  if (Math.hypot(e.clientX - fourPress.x, e.clientY - fourPress.y) > 10) clearTimeout(fourPress.timer);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(type => {
+  fourBtn.addEventListener(type, () => clearTimeout(fourPress.timer));
+});
+fourBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
 fourBtn.addEventListener('click', () => {
+  // Le relâchement d'un appui long ne doit pas éteindre le bouton
+  if (fourPress.fired) {
+    fourPress.fired = false;
+    return;
+  }
+  // Verrouillé : un simple toucher ne fait rien (appui long pour déverrouiller)
+  if (four.on && four.locked) {
+    showToast('Verrouillé : appui long pour déverrouiller');
+    return;
+  }
   four.on = !four.on;
+  four.locked = false;
+  fourApplyLock();
   fourBtn.classList.toggle('ruler-on', four.on);
   fourBtn.setAttribute('aria-pressed', String(four.on));
   fourDraw();
@@ -8602,6 +8686,123 @@ const fourRenderGridBase = renderGrid;
 renderGrid = function () {
   fourRenderGridBase.apply(this, arguments);
   fourDraw();
+};
+
+// ===== Bouton 4 actif : les trois copies deviennent de vrais éléments pour Play, Spécial et tous les exports =====
+// Chaque copie est lue dans son propre ordre (voie), donc les quatre formes se tracent en même temps.
+// Rotation (1, 2 ou 3) de chaque groupe copié ; absent = forme d'origine
+const fourCopyK = new Map();
+// Forme source de chaque copie : les quatre se lisent comme un seul élément en Spécial
+const fourCopySrc = new Map();
+let fourSpecialBusy = false;
+
+function fourBuildCopies() {
+  const copyGroups = [];
+  const copyOrders = [];
+  let nextId = 900000;
+  fourCopyK.clear();
+  fourCopySrc.clear();
+  readingOrders.forEach(order => {
+    for (let k = 1; k <= 3; k++) {
+      const orderId = -(order.id * 10 + k);
+      copyOrders.push({ id: orderId });
+      groups.forEach(g => {
+        // Les objets libres ne sont pas copiés
+        if (g.free || g.ord !== order.id) return;
+        function turn(index) {
+          const p = fourRotate(index % cols, Math.floor(index / cols), ruler.col, ruler.row, k);
+          return (p[0] < 0 || p[1] < 0 || p[0] >= cols || p[1] >= rows) ? -1 : p[1] * cols + p[0];
+        }
+        const normals = g.normalIndices.map(turn).filter(i => i >= 0);
+        let start = g.startIndex;
+        if (!g.loose) {
+          start = turn(g.startIndex);
+          // Un Début qui sort de la grille n'a pas de copie
+          if (start < 0) return;
+        } else if (start >= 0) {
+          start = turn(start);
+        }
+        fourCopyK.set(nextId, k);
+        fourCopySrc.set(nextId, g.id);
+        copyGroups.push({
+          id: nextId++,
+          startIndex: start,
+          normalIndices: normals,
+          ord: orderId,
+          material: g.material,
+          loose: g.loose
+        });
+      });
+    }
+  });
+  // Carreaux sans ordre : copiés dans une voie à part
+  groups.forEach(g => {
+    if (g.free || readingOrders.some(o => o.id === g.ord)) return;
+    for (let k = 1; k <= 3; k++) {
+      const normals = g.normalIndices.map(i => {
+        const p = fourRotate(i % cols, Math.floor(i / cols), ruler.col, ruler.row, k);
+        return (p[0] < 0 || p[1] < 0 || p[0] >= cols || p[1] >= rows) ? -1 : p[1] * cols + p[0];
+      }).filter(i => i >= 0);
+      if (g.loose) { fourCopyK.set(nextId, k); fourCopySrc.set(nextId, g.id); copyGroups.push({ id: nextId++, startIndex: g.startIndex, normalIndices: normals, ord: g.ord, material: g.material, loose: true }); }
+    }
+  });
+  return { groups: copyGroups, orders: copyOrders };
+}
+
+// Exécute une fonction avec les copies ajoutées, puis remet les vraies données
+function fourWithCopies(fn, args, self) {
+  if (!four.on) return fn.apply(self, args);
+  const savedGroups = groups;
+  const savedOrders = readingOrders;
+  try {
+    const extra = fourBuildCopies();
+    groups = savedGroups.concat(extra.groups);
+    readingOrders = savedOrders.concat(extra.orders);
+    return fn.apply(self, args);
+  } finally {
+    groups = savedGroups;
+    readingOrders = savedOrders;
+  }
+}
+
+const fourBuildSignatureBase = buildSignatureData;
+buildSignatureData = function () {
+  return fourWithCopies(fourBuildSignatureBase, arguments, this);
+};
+const fourSpecialBuildBase = specialBuildData;
+specialBuildData = function () {
+  fourSpecialBusy = true;
+  try {
+    const data = fourWithCopies(fourSpecialBuildBase, arguments, this);
+    if (data && four.on) {
+      // Les trois copies rejoignent la forme source : un seul plan de caméra cadre les quatre
+      data.items.forEach(it => { if (fourCopySrc.has(it.g)) it.g = fourCopySrc.get(it.g); });
+      data.four = true;
+    }
+    return data;
+  } finally {
+    fourSpecialBusy = false;
+  }
+};
+
+// Spécial lit tout à la suite ; avec le 4, chacune des quatre formes est lue à part,
+// et les quatre lectures démarrent ensemble (même carreau, même instant)
+const fourInkPlanBase = buildInkPlan;
+buildInkPlan = function (sequence, stepDelay, sequential) {
+  if (!(four.on && fourSpecialBusy && sequential)) return fourInkPlanBase.apply(this, arguments);
+  const parts = [[], [], [], []];
+  sequence.forEach(entry => parts[fourCopyK.get(entry.groupId) || 0].push(entry));
+  const items = [];
+  let end = 0;
+  parts.forEach(part => {
+    if (!part.length) return;
+    const plan = fourInkPlanBase(part, stepDelay, true);
+    plan.items.forEach(it => items.push(it));
+    end = Math.max(end, plan.end);
+  });
+  items.sort((a, b) => a.t - b.t);
+  items.forEach((it, n) => { it.seed = n + 1; });
+  return { items: items, end: end };
 };
 // Double tap (ou double clic) en plein écran : retour à l'affichage normal
 viewportEl.addEventListener('pointerup', (e) => {
@@ -8832,6 +9033,11 @@ function specialCompile(data, aspect) {
       const e = ease((time - it.T) / it.D);
       px += (it.to[0] - px) * e;
       py += (it.to[1] - py) * e;
+    }
+    // Bouton 4 : la caméra reste centrée sur l'ensemble des quatre formes
+    if (data.four) {
+      px = all.cx;
+      py = all.cy;
     }
     const k = 1 - Math.exp(-dt / 0.5);
     sx += (px - sx) * k;
@@ -10600,6 +10806,89 @@ input,textarea,[contenteditable="true"]{
   #mastercode-install{
     bottom:24px;
   }
+}
+/* Finition haute qualité : boutons en relief, ombres douces, lisibilité, retour visuel au toucher */
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.act-btn,
+.top-icon,
+.zoom-btn {
+  background-image: linear-gradient(180deg, #303037 0%, #232328 100%);
+  border-color: #42424b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s ease, box-shadow 0.15s ease, border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+}
+.project-title-btn {
+  background-image: linear-gradient(180deg, #202025 0%, #17171b 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.act-btn:active,
+.top-icon:active,
+.tool-btn:active {
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.act-btn:disabled {
+  box-shadow: none;
+}
+
+/* Bouton retour (Annuler) en rouge */
+#undoBtn {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.65);
+  background-image: linear-gradient(180deg, #4a2024 0%, #33171a 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 2px 8px rgba(239, 68, 68, 0.22);
+}
+#undoBtn svg {
+  stroke: #f87171;
+}
+#undoBtn:disabled {
+  opacity: 0.4;
+  box-shadow: none;
+}
+
+/* Outils */
+.toolbar .tool-btn {
+  background-image: linear-gradient(180deg, #2d2d33 0%, #222227 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.toolbar .tool-btn.selected {
+  background-image: linear-gradient(180deg, #24372f 0%, #1a2923 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 3px rgba(16, 185, 129, 0.2), 0 4px 12px rgba(16, 185, 129, 0.22);
+}
+.toolbar .tool-btn.ruler-on {
+  background-image: linear-gradient(180deg, #19c28b 0%, #0f9f72 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 4px 12px rgba(16, 185, 129, 0.35);
+}
+.toolbar .tool-btn.play-btn,
+.toolbar .tool-btn.render-btn {
+  background-image: linear-gradient(180deg, #3a3330 0%, #2a2624 100%);
+  border-color: rgba(255, 140, 0, 0.45);
+  box-shadow: inset 0 1px 0 rgba(255, 200, 120, 0.12), 0 2px 8px rgba(255, 140, 0, 0.14);
+}
+.toolbar .tool-btn svg {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+}
+
+/* Zone de grille et panneaux */
+.toolbar {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.top-panel {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+}
+
+/* Accessibilité : repère net au clavier */
+button:focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 2px;
 }
 </style>
 
