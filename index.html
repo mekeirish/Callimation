@@ -505,6 +505,31 @@
   height: 100%;
   display: block;
 }
+/* Signature : en bas, sous le dessin (Play plein écran) */
+.sig-overlay {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  pointer-events: none;
+  z-index: 5;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.grid-viewport.is-fullscreen .sig-overlay {
+  display: block;
+  animation: sigIn 0.9s ease 0.6s both;
+}
+.sig-overlay[hidden] {
+  display: none !important;
+}
+@keyframes sigIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.options-group[hidden] {
+  display: none;
+}
 .move-bar {
   width: 100%;
   max-width: 420px;
@@ -1747,6 +1772,23 @@
       <button type="button" class="thick-btn" data-thickness="normal">Normal</button>
       <button type="button" class="thick-btn" data-thickness="bold">Épais</button>
     </div>
+  </div>
+</div>
+<div class="options-section">
+  <span class="options-section-title">Signature</span>
+  <label class="options-row" for="sigToggle">
+    <span class="options-text">
+      <span class="options-label">Signature</span>
+      <span class="options-hint">Un PNG transparent, tout en bas, sans toucher le dessin (PNG, animation, Spécial)</span>
+    </span>
+    <span class="switch">
+      <input type="checkbox" id="sigToggle">
+      <span class="switch-track"></span>
+    </span>
+  </label>
+  <div class="options-group" id="sigGroup" hidden>
+    <input type="url" id="sigUrl" class="project-name" placeholder="https://…/signature.png" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Lien direct du PNG de la signature">
+    <span class="options-hint" id="sigStatus"></span>
   </div>
 </div>
     <div class="options-section">
@@ -4150,7 +4192,7 @@ function customTexFromImage(img, label) {
   };
 }
 
-const inkOptions = { dots: true, strokes: true, strokeSpeed: 'normal', dotSpeed: 'normal', material: 'gold', thickness: 'normal', pngHalo: false };
+const inkOptions = { dots: true, strokes: true, strokeSpeed: 'normal', dotSpeed: 'normal', material: 'gold', thickness: 'normal', pngHalo: false, sigOn: false, sigUrl: '' };
 
 try {
   const savedOptions = JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}');
@@ -4171,6 +4213,8 @@ try {
   if (INK_MATERIALS[savedOptions.material]) inkOptions.material = savedOptions.material;
   if (typeof savedOptions.thickness === 'string') inkOptions.thickness = savedOptions.thickness;
   if (typeof savedOptions.pngHalo === 'boolean') inkOptions.pngHalo = savedOptions.pngHalo;
+  if (typeof savedOptions.sigOn === 'boolean') inkOptions.sigOn = savedOptions.sigOn;
+  if (typeof savedOptions.sigUrl === 'string') inkOptions.sigUrl = savedOptions.sigUrl;
 } catch (e) { }
 
 function saveOptions() {
@@ -4178,6 +4222,232 @@ function saveOptions() {
     localStorage.setItem(OPTIONS_KEY, JSON.stringify(inkOptions));
   } catch (e) { }
 }
+// ===== Signature : un PNG (transparence conservée) placé tout en bas, petit, dans une bande réservée =====
+// Le dessin est toujours ajusté dans la zone au-dessus de la bande (11 % de la hauteur) : il ne touche jamais la signature.
+const signatureState = { url: '', dataUrl: '', img: null, aspect: 1, cache: null, token: 0, promise: null };
+const SIGNATURE_BAND = 0.11;
+
+const sigToggle = document.getElementById('sigToggle');
+const sigUrlInput = document.getElementById('sigUrl');
+const sigGroup = document.getElementById('sigGroup');
+const sigStatus = document.getElementById('sigStatus');
+
+function signatureSetStatus(text, bad) {
+  sigStatus.textContent = text;
+  sigStatus.style.color = bad ? '#f87171' : '';
+}
+
+function signatureSyncUi() {
+  sigToggle.checked = !!inkOptions.sigOn;
+  sigGroup.hidden = !inkOptions.sigOn;
+  sigUrlInput.value = inkOptions.sigUrl || '';
+}
+
+// Champs ajoutés aux données d'animation quand la signature est active et chargée
+function signatureFields() {
+  if (!inkOptions.sigOn || !signatureState.dataUrl || !signatureState.img) return {};
+  return { sig: signatureState.dataUrl, sigA: signatureState.aspect };
+}
+
+// L'image décodée suit les données sans être enregistrée dans les fichiers exportés (propriété non énumérable)
+function signatureAttach(data) {
+  const f = signatureFields();
+  if (!f.sig) return data;
+  data.sig = f.sig;
+  data.sigA = f.sigA;
+  Object.defineProperty(data, 'sigEl', { value: signatureState.img, enumerable: false });
+  return data;
+}
+
+function signatureDecode(src) {
+  return new Promise((ok, ko) => {
+    const img = new Image();
+    img.onload = () => ok(img);
+    img.onerror = () => ko(new Error('image illisible'));
+    img.src = src;
+  });
+}
+
+// Réduction par moitiés successives : un petit rendu net, sans crénelage
+function signatureScale(img, tw, th) {
+  let src = img;
+  let cw = img.naturalWidth || img.width;
+  let ch = img.naturalHeight || img.height;
+  while (cw / 2 > tw && ch / 2 > th) {
+    const c = document.createElement('canvas');
+    c.width = Math.max(tw, Math.round(cw / 2));
+    c.height = Math.max(th, Math.round(ch / 2));
+    const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, c.width, c.height);
+    src = c;
+    cw = c.width;
+    ch = c.height;
+  }
+  const out = document.createElement('canvas');
+  out.width = tw;
+  out.height = th;
+  const ox = out.getContext('2d');
+  ox.imageSmoothingQuality = 'high';
+  ox.drawImage(src, 0, 0, tw, th);
+  return out;
+}
+
+// Lien direct : lecture CORS d'abord ; sinon image à origine croisée (le serveur doit autoriser l'accès)
+async function signatureFetchDataUrl(url) {
+  try {
+    const res = await fetch(url, { mode: 'cors', cache: 'force-cache' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    return await new Promise((ok, ko) => {
+      const r = new FileReader();
+      r.onload = () => ok(r.result);
+      r.onerror = () => ko(new Error('lecture'));
+      r.readAsDataURL(blob);
+    });
+  } catch (err) {
+    return await new Promise((ok, ko) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          c.getContext('2d').drawImage(img, 0, 0);
+          ok(c.toDataURL('image/png'));
+        } catch (e) {
+          ko(e);
+        }
+      };
+      img.onerror = () => ko(new Error('image'));
+      img.src = url;
+    });
+  }
+}
+
+async function signatureLoad() {
+  const url = (inkOptions.sigUrl || '').trim();
+  const token = ++signatureState.token;
+  if (!inkOptions.sigOn || !url) {
+    signatureState.url = '';
+    signatureState.dataUrl = '';
+    signatureState.img = null;
+    signatureState.cache = null;
+    signatureSetStatus(inkOptions.sigOn ? 'Collez le lien direct d\'un PNG.' : '');
+    return;
+  }
+  signatureSetStatus('Chargement de la signature…');
+  signatureState.promise = (async () => {
+    try {
+      const src = await signatureDecode(await signatureFetchDataUrl(url));
+      // PNG normalisé (1600 px au plus) : la transparence est conservée
+      const k = Math.min(1, 1600 / Math.max(src.naturalWidth, src.naturalHeight));
+      const w = Math.max(1, Math.round(src.naturalWidth * k));
+      const h = Math.max(1, Math.round(src.naturalHeight * k));
+      const canvas = k < 1 ? signatureScale(src, w, h) : (() => {
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        c.getContext('2d').drawImage(src, 0, 0);
+        return c;
+      })();
+      const dataUrl = canvas.toDataURL('image/png');
+      const img = await signatureDecode(dataUrl);
+      if (token !== signatureState.token) return;
+      Object.assign(signatureState, { url: url, dataUrl: dataUrl, img: img, aspect: w / h, cache: null });
+      signatureSetStatus('Signature prête · ' + src.naturalWidth + ' × ' + src.naturalHeight + ' px');
+    } catch (err) {
+      if (token !== signatureState.token) return;
+      signatureState.url = '';
+      signatureState.dataUrl = '';
+      signatureState.img = null;
+      signatureState.cache = null;
+      signatureSetStatus('Lien illisible : il doit pointer directement vers un PNG et autoriser l\'accès (CORS).', true);
+    }
+  })();
+  return signatureState.promise;
+}
+
+// Les exports attendent la fin du chargement
+async function signatureEnsure() {
+  if (signatureState.promise) await signatureState.promise;
+}
+
+// Tampon 2D (vidéo Spécial) : mêmes position et taille que dans le moteur normal
+function signatureStamp(ctx, W, H, alpha) {
+  const f = signatureFields();
+  if (!f.sig) return;
+  const h = Math.min(H * 0.055, W * 0.3 / f.sigA);
+  const tw = Math.max(1, Math.round(h * f.sigA));
+  const th = Math.max(1, Math.round(h));
+  const c = signatureState.cache;
+  if (!c || c.w !== tw || c.h !== th || c.src !== signatureState.dataUrl) {
+    signatureState.cache = { w: tw, h: th, src: signatureState.dataUrl, c: signatureScale(signatureState.img, tw, th) };
+  }
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(signatureState.cache.c, Math.round((W - tw) / 2), Math.round(H - H * 0.03 - th));
+  ctx.globalAlpha = 1;
+}
+
+// Play (plein écran) : la signature est une image posée sous le dessin
+function signatureOverlayLayout(vw, vh) {
+  let el = viewportEl.querySelector('.sig-overlay');
+  const f = signatureFields();
+  if (!f.sig) {
+    if (el) el.hidden = true;
+    return;
+  }
+  if (!el) {
+    el = document.createElement('img');
+    el.className = 'sig-overlay';
+    el.alt = '';
+    el.draggable = false;
+    viewportEl.appendChild(el);
+  }
+  if (el.dataset.src !== signatureState.dataUrl) {
+    el.src = signatureState.dataUrl;
+    el.dataset.src = signatureState.dataUrl;
+  }
+  el.hidden = false;
+  const h = Math.min(vh * 0.055, vw * 0.3 / f.sigA);
+  el.style.width = (h * f.sigA) + 'px';
+  el.style.height = h + 'px';
+  el.style.bottom = (vh * 0.03) + 'px';
+}
+
+// Play Spécial : même principe, dimensions en vw / vh (la fenêtre occupe tout l'écran)
+function signatureAddToSpecial(overlay) {
+  const f = signatureFields();
+  if (!f.sig) return;
+  const el = document.createElement('img');
+  el.src = signatureState.dataUrl;
+  el.alt = '';
+  el.style.cssText = 'position:absolute;left:50%;bottom:3vh;transform:translateX(-50%);pointer-events:none;height:auto;'
+    + 'width:min(30vw, calc(5.5vh * ' + f.sigA + '));animation:sigIn 0.9s ease 1s both;';
+  overlay.appendChild(el);
+}
+
+sigToggle.addEventListener('change', () => {
+  inkOptions.sigOn = sigToggle.checked;
+  saveOptions();
+  signatureSyncUi();
+  signatureLoad();
+});
+const sigCommit = () => {
+  const v = sigUrlInput.value.trim();
+  if (v === inkOptions.sigUrl && (!v || signatureState.url === v)) return;
+  inkOptions.sigUrl = v;
+  saveOptions();
+  signatureLoad();
+};
+sigUrlInput.addEventListener('change', sigCommit);
+sigUrlInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') sigUrlInput.blur();
+});
+sigUrlInput.addEventListener('paste', () => setTimeout(sigCommit, 0));
+signatureSyncUi();
+signatureLoad();
 
 const inkAudio = { ctx: null, master: null, reverb: null, noise: null };
 
@@ -4701,6 +4971,34 @@ function signatureRuntimeFactory() {
     // Rotation : celle de la grille à l'export, modifiable avec l'option rotation (en degrés)
     var rotDeg = typeof opts.rotation === 'number' ? opts.rotation : (data.rot || 0);
     var box = measure(data, rotDeg);
+// Signature : PNG à fond transparent, petite, tout en bas dans la bande réservée (le dessin ne la touche jamais)
+var sigImg = data.sigEl || null;
+var sigCache = null;
+if (!sigImg && data.sig && typeof Image !== 'undefined') {
+  sigImg = new Image();
+  sigImg.onload = function () { if (!running && drawnTT !== null) draw(drawnTT); };
+  sigImg.src = data.sig;
+}
+
+// Réduction par moitiés successives : un petit rendu net
+function sigScale(img, tw, th) {
+  var src = img, cw = img.naturalWidth, ch = img.naturalHeight;
+  while (cw / 2 > tw && ch / 2 > th) {
+    var c = document.createElement('canvas');
+    c.width = Math.max(tw, Math.round(cw / 2));
+    c.height = Math.max(th, Math.round(ch / 2));
+    var x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, c.width, c.height);
+    src = c; cw = c.width; ch = c.height;
+  }
+  var out = document.createElement('canvas');
+  out.width = tw; out.height = th;
+  var ox2 = out.getContext('2d');
+  ox2.imageSmoothingQuality = 'high';
+  ox2.drawImage(src, 0, 0, tw, th);
+  return out;
+}
 
     // Un point = un début qu'aucun autre carreau ne prolonge
     var used = {};
@@ -4734,9 +5032,11 @@ function signatureRuntimeFactory() {
       var W = canvas.width, H = canvas.height;
       var m = Math.min(W, H) * (data.pm || 0.03);
       var span = 1.3 * (data.k || 1) * (data.mk || 1);
-      cell = Math.min((W - 2 * m) / (box.w + span), (H - 2 * m) / (box.h + span));
+      // Signature : une bande en bas est réservée, le dessin se centre au-dessus
+      var bandH = data.sig ? H * 0.11 : 0;
+      cell = Math.min((W - 2 * m) / (box.w + span), (H - bandH - 2 * m) / (box.h + span));
       ox = (W - box.w * cell) / 2;
-      oy = (H - box.h * cell) / 2;
+      oy = (H - bandH - box.h * cell) / 2;
 
       var bx = ox - cell * 0.65, by = oy - cell * 0.65;
       var bw = box.w * cell + cell * 1.3, bh = box.h * cell + cell * 1.3;
@@ -4869,6 +5169,16 @@ function signatureRuntimeFactory() {
         ctx.fill();
       });
       ctx.globalCompositeOperation = 'source-over';
+// Signature : apparaît en fondu au début, reste en place (jamais sous le dessin : bande réservée)
+if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
+  var sa = data.sigA || 1;
+  var sh = Math.min(H * 0.055, W * 0.3 / sa);
+  var tw = Math.max(1, Math.round(sh * sa)), th = Math.max(1, Math.round(sh));
+  if (!sigCache || sigCache.w !== tw || sigCache.h !== th) sigCache = { w: tw, h: th, c: sigScale(sigImg, tw, th) };
+  ctx.globalAlpha = clamp01((tt + 300) / 900);
+  ctx.drawImage(sigCache.c, Math.round((W - tw) / 2), Math.round(H - H * 0.03 - th));
+  ctx.globalAlpha = 1;
+}
     }
 
     function playSound(i) {
@@ -5100,7 +5410,8 @@ function signatureRuntimeFactory() {
     // Dimensions (px) du dessin tourné : le grand côté vaut maxSide
     size: function (data, maxSide) {
       var box = measure(data, data.rot || 0);
-      var ratio = (box.w + 1.4) / (box.h + 1.4);
+      // Avec une signature, une bande de 11 % de la hauteur est ajoutée en bas
+      var ratio = (box.w + 1.4) / ((box.h + 1.4) / (data.sig ? 0.89 : 1));
       return {
         w: ratio >= 1 ? maxSide : Math.round(maxSide * ratio),
         h: ratio >= 1 ? Math.round(maxSide / ratio) : maxSide
@@ -5146,7 +5457,7 @@ function buildSignatureData() {
 
 // Un objet libre redimensionné garde son épaisseur de trait proportionnelle (k de l'élément, si différent de 1)
 const itemScale = it => (it.k && Math.abs(it.k - 1) > 0.0001) ? { k: Math.round(it.k * 1000) / 1000 } : {};
-return {
+return signatureAttach({
   w: maxC - minC + 1,
   h: maxR - minR + 1,
   rot: (typeof spin !== 'undefined' && spin && spin.angle) ? spin.angle : 0,
@@ -5161,7 +5472,7 @@ return {
     s: it.isStart ? 1 : 0,
     m: materialOf(groups.find(g => g.id === it.groupId))
   }, itemScale(it)))
-};
+});
 }
 
 // Fichier .js autonome : le moteur + les matières + les données de la signature
@@ -5245,6 +5556,7 @@ function exportSignatureSvg() {
     showToast('Aucun Début sur la grille');
     return;
   }
+  data.sig = null; // le SVG vectoriel n'embarque pas la signature (image)
   const runtime = signatureRuntimeFactory();
   runtime.materials = INK_MATERIALS;
   const size = runtime.size(data, 2048);
@@ -6087,6 +6399,7 @@ async function exportSignatureVideoHd(withSound) {
     return;
   }
 
+  await signatureEnsure();
   const data = buildSignatureData();
   if (!data) {
     showToast('Aucun Début sur la grille');
@@ -6201,6 +6514,7 @@ async function exportSpecialVideoHd(withSound) {
   }
   if (isPlaying) stopPlayback();
 
+  await signatureEnsure();
   const data = specialBuildData();
   if (!data) {
     showToast("Placez d'abord un carreau Début");
@@ -6213,13 +6527,16 @@ async function exportSpecialVideoHd(withSound) {
     return;
   }
 
+  // Signature : le film occupe le haut de l'image, la bande du bas lui est réservée
+  const bandH = signatureFields().sig ? Math.round(picked.h * SIGNATURE_BAND) : 0;
+  const subH = picked.h - bandH;
   const canvas = document.createElement('canvas');
   canvas.width = picked.w;
-  canvas.height = picked.h;
+  canvas.height = subH;
   let cin = null;
   let renderer = null;
   try {
-    cin = specialCompile(data, picked.w / picked.h);
+    cin = specialCompile(data, picked.w / subH);
     renderer = new SpecialRenderer(canvas, cin, { keepBuffer: true });
   } catch (err) {
     showToast('Play Spécial indisponible sur cet appareil (WebGL2 requis)');
@@ -6240,7 +6557,21 @@ async function exportSpecialVideoHd(withSound) {
     contentFrames: Math.ceil((cin.total + 0.8 + lead) * fps),
     drawContent: (i, ctx) => {
       renderer.render(-lead + i / fps, 1 / fps);
+      if (bandH) {
+        ctx.fillStyle = '#121212';
+        ctx.fillRect(0, 0, picked.w, picked.h);
+      }
       ctx.drawImage(canvas, 0, 0);
+      if (bandH) {
+        // Le bas de la scène se fond dans la bande, puis la signature apparaît en fondu
+        const fadeH = Math.round(subH * 0.06);
+        const fade = ctx.createLinearGradient(0, subH - fadeH, 0, subH);
+        fade.addColorStop(0, 'rgba(18, 18, 18, 0)');
+        fade.addColorStop(1, 'rgba(18, 18, 18, 1)');
+        ctx.fillStyle = fade;
+        ctx.fillRect(0, subH - fadeH, picked.w, fadeH);
+        signatureStamp(ctx, picked.w, picked.h, Math.min(1, i / fps / 1.2));
+      }
     },
     makeAudio: withSound ? seconds => hdSpecialAudio(cin, lead, seconds) : null,
     cleanup: () => { renderer.dispose(); }
@@ -7207,18 +7538,21 @@ function fitFullscreenView() {
 
   const margin = 50;
   const availW = Math.max(vw - margin * 2, vw * 0.3);
-  const availH = Math.max(vh - margin * 2, vh * 0.3);
+  // Signature : le bas de la fenêtre lui est réservé
+  const bandH = signatureFields().sig ? vh * SIGNATURE_BAND : 0;
+  const availH = Math.max(vh - bandH - margin * 2, (vh - bandH) * 0.3);
   const k = Math.max(0.05, Math.min(60, availW / rotW, availH / rotH));
 
   // La grille est centrée dans la fenêtre : on vise le centre de la fenêtre
   const gridLeft = (vw - size) / 2;
   const gridTop = (vh - size) / 2;
-  const target = { x: vw / 2 - gridLeft, y: vh / 2 - gridTop };
+  const target = { x: vw / 2 - gridLeft, y: (vh - bandH) / 2 - gridTop };
   const c = rot(cx - half, cy - half);
 
   view.scale = k / getRotationFit();
   view.x = target.x - k * c.x - half * view.scale;
   view.y = target.y - k * c.y - half * view.scale;
+  signatureOverlayLayout(vw, vh);
 }
 function enterFullscreen(sequence) {
   if (fs.active) return;
@@ -9406,8 +9740,12 @@ const PLAY_LEAD_MS = 1000;
 function specialSizeCanvas() {
   const u = specialUi;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // Signature : le film occupe le haut de l'écran, le bas est réservé et se fond dans le fond
+  const band = signatureFields().sig ? SIGNATURE_BAND : 0;
+  u.canvas.style.height = (100 * (1 - band)) + '%';
+  u.canvas.style.webkitMaskImage = u.canvas.style.maskImage = band ? 'linear-gradient(to bottom, #000 93%, transparent 100%)' : '';
   let w = Math.max(2, Math.round(u.overlay.clientWidth * dpr));
-  let h = Math.max(2, Math.round(u.overlay.clientHeight * dpr));
+  let h = Math.max(2, Math.round(u.overlay.clientHeight * (1 - band) * dpr));
   const k = Math.min(1, Math.sqrt(2400000 / (w * h)));
   w = Math.max(2, Math.round(w * k));
   h = Math.max(2, Math.round(h * k));
@@ -9684,6 +10022,7 @@ function openSpecial() {
   overlay.className = 'special-overlay';
   overlay.innerHTML = '<canvas class="special-canvas"></canvas>';
   document.body.appendChild(overlay);
+  signatureAddToSpecial(overlay);
 
   u.overlay = overlay;
   u.canvas = overlay.querySelector('.special-canvas');
