@@ -505,6 +505,33 @@
   height: 100%;
   display: block;
 }
+/* Aperçu : la même chaîne que l'export, rejouée à l'écran */
+.hd-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+.hd-preview canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.hd-preview-note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  text-align: center;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
 /* Signature : en bas, sous le dessin (Play plein écran) */
 .sig-overlay {
   position: absolute;
@@ -836,6 +863,42 @@
       gap: 6px;
       cursor: pointer;
       transition: border-color 0.15s ease;
+    }
+    /* Glisser-déposer des cartes de la frise */
+    .mini-card {
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .mini-card.tl-lifted {
+      opacity: 0.25;
+    }
+    .tl-ghost {
+      position: fixed;
+      z-index: 2000;
+      margin: 0;
+      pointer-events: none;
+      opacity: 0.95;
+      transform: scale(1.07);
+      border-color: #10b981;
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55);
+    }
+    .tl-drop-mark {
+      flex: 0 0 4px;
+      align-self: stretch;
+      min-height: 60px;
+      border-radius: 2px;
+      background-color: #10b981;
+      box-shadow: 0 0 10px rgba(16, 185, 129, 0.85);
+    }
+    .order-section.tl-target {
+      outline: 2px dashed rgba(16, 185, 129, 0.55);
+      outline-offset: 3px;
+      border-radius: 10px;
+    }
+    body.tl-dragging {
+      -webkit-user-select: none;
+      user-select: none;
     }
 
     .mini-card.active-group {
@@ -1615,6 +1678,14 @@
 <div class="grid-viewport" id="gridViewport">
   <div class="grid" id="grid"></div>
 </div>
+<div class="zoom-bar">
+  <span>Pincez pour zoomer</span>
+  <div style="display: flex; gap: 8px;">
+    <button class="zoom-btn" id="zoomOutBtn">−</button>
+    <button class="zoom-btn" id="zoomResetBtn">100%</button>
+    <button class="zoom-btn" id="zoomInBtn">+</button>
+  </div>
+</div>
 
   <div class="toolbar" id="toolbar">
     <button class="tool-btn disabled" data-tool="normal" id="normalBtn">
@@ -1668,6 +1739,7 @@
   </div>
   <span>Rendu</span>
 </button>
+    <!-- Le bouton Rotation est maintenant dans la barre d'actions, au-dessus de la grille -->
   </div>
 <div class="move-bar" id="moveBar" hidden>
   <div class="move-info" id="moveInfo">Touchez les éléments à sélectionner</div>
@@ -1701,6 +1773,10 @@
   </div>
   <span class="move-hint">Appui long sur un élément sélectionné, puis glissez pour déplacer toute la sélection.</span>
 </div>
+<div class="history-bar">
+  <button class="proj-btn" id="undoBtn" disabled>↶ Annuler</button>
+  <button class="proj-btn" id="redoBtn" disabled>Refaire ↷</button>
+</div>
 
   <div class="timeline-box">
     <div class="timeline-header">
@@ -1712,6 +1788,37 @@
     </div>
 <button class="proj-btn proj-btn-add" id="addOrderBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nouvel ordre de lecture</span></button>
   </div>
+<div class="projects-box">
+  <div class="projects-header">
+    <span>Projets</span>
+    <span id="saveStatus">Enregistré</span>
+  </div>
+  <div class="project-row">
+    <input type="text" id="projectName" class="project-name" placeholder="Nom du projet" maxlength="40" autocomplete="off">
+  </div>
+  <div class="project-row">
+    <button class="proj-btn" id="newProjectBtn">+ Nouveau</button>
+    <button class="proj-btn" id="dupProjectBtn">Dupliquer</button>
+  </div>
+<div class="project-row">
+  <button class="proj-btn proj-btn-icon" id="exportJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Exporter</span></button>
+  <button class="proj-btn proj-btn-icon proj-btn-copy" id="copyJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Copier</span></button>
+  <button class="proj-btn proj-btn-icon proj-btn-paste" id="pasteJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 13l2 2 4-4"/></svg><span>Coller</span></button>
+</div>
+<div class="project-row">
+  <button class="proj-btn proj-btn-icon" id="exportAllJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Tout exporter</span></button>
+  <button class="proj-btn proj-btn-icon" id="importJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V5m0 0L8 9m4-4l4 4M5 19h14"/></svg><span>Importer</span></button>
+  <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
+</div>
+<div class="paste-panel" id="pastePanel" hidden>
+  <textarea id="pasteArea" rows="4" placeholder="Colle ici le JSON copié" spellcheck="false" autocomplete="off"></textarea>
+  <div class="project-row">
+    <button type="button" class="proj-btn" id="pasteCancelBtn">Annuler</button>
+    <button type="button" class="proj-btn proj-btn-paste" id="pasteOkBtn">Importer le texte</button>
+  </div>
+</div>
+  <div class="project-list" id="projectList"></div>
+</div>
 <div class="options-overlay" id="optionsOverlay" hidden>
   <div class="options-sheet" role="dialog" aria-modal="true" aria-labelledby="optionsTitle">
     <div class="options-header">
@@ -3501,6 +3608,9 @@ matBtn.addEventListener('click', (e) => {
 card.appendChild(miniGrid);
 card.appendChild(controls);
 card.appendChild(matBtn);
+// Appui long puis glisser : déplace cette carte dans son ordre ou vers un autre ordre
+card.dataset.gid = group.id;
+tlAttachDrag(card, group);
 
         card.addEventListener('click', () => {
           if (isPlaying) stopPlayback();
@@ -3629,14 +3739,194 @@ function moveGroup(index, dir) {
   updateAll();
   if (navigator.vibrate) navigator.vibrate(10);
 }
+// ===== Frise : appui long sur une carte, puis glisser pour la placer ailleurs (même ordre ou autre ordre) =====
+const TL_HOLD_MS = 420;
+const TL_TOLERANCE = 8;
+const tl = { timer: 0, active: false, id: null, pid: null, sx: 0, sy: 0, lx: 0, ly: 0, offX: 0, offY: 0, card: null, ghost: null, mark: null, target: null, raf: 0, justDropped: false };
+
+function tlAttachDrag(card, group) {
+  card.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Les flèches et la pastille de texture gardent leur rôle
+    if (e.target.closest('button')) return;
+    tlCancel();
+    tl.id = group.id;
+    tl.card = card;
+    tl.pid = e.pointerId;
+    tl.sx = tl.lx = e.clientX;
+    tl.sy = tl.ly = e.clientY;
+    tl.timer = setTimeout(tlStart, TL_HOLD_MS);
+  });
+  card.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+function tlStart() {
+  if (!tl.card || !tl.card.isConnected) return;
+  tl.timer = 0;
+  tl.active = true;
+  const r = tl.card.getBoundingClientRect();
+  tl.offX = tl.sx - r.left;
+  tl.offY = tl.sy - r.top;
+
+  // Copie flottante de la carte (les miniatures sont des canvas : leurs pixels sont recopiés)
+  const ghost = tl.card.cloneNode(true);
+  const from = tl.card.querySelectorAll('canvas');
+  ghost.querySelectorAll('canvas').forEach((c, i) => {
+    if (from[i]) c.getContext('2d').drawImage(from[i], 0, 0);
+  });
+  ghost.classList.add('tl-ghost');
+  ghost.style.width = r.width + 'px';
+  ghost.style.height = r.height + 'px';
+  document.body.appendChild(ghost);
+  tl.ghost = ghost;
+
+  tl.mark = document.createElement('div');
+  tl.mark.className = 'tl-drop-mark';
+  tl.card.classList.add('tl-lifted');
+  document.body.classList.add('tl-dragging');
+  if (navigator.vibrate) navigator.vibrate(25);
+  tlMove();
+  tl.raf = requestAnimationFrame(tlLoop);
+}
+
+// Zone visée : la section (ordre) sous le doigt et la carte devant laquelle insérer
+function tlTargetAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el || !el.closest('.timeline-box')) return null;
+  const section = el.closest('.order-section');
+  if (!section) return tl.target;
+  const row = section.querySelector('.order-row');
+  const cards = Array.from(row.querySelectorAll('.mini-card')).filter(c => c !== tl.card);
+  let before = null;
+  for (const c of cards) {
+    const b = c.getBoundingClientRect();
+    if (x < b.left + b.width / 2) {
+      before = c;
+      break;
+    }
+  }
+  return { ordId: Number(section.dataset.ord), section: section, row: row, before: before };
+}
+
+function tlMove() {
+  if (!tl.active) return;
+  tl.ghost.style.left = (tl.lx - tl.offX) + 'px';
+  tl.ghost.style.top = (tl.ly - tl.offY) + 'px';
+  const t = tlTargetAt(tl.lx, tl.ly);
+  document.querySelectorAll('.order-section.tl-target').forEach(n => { if (!t || n !== t.section) n.classList.remove('tl-target'); });
+  tl.target = t;
+  if (!t) {
+    tl.mark.remove();
+    return;
+  }
+  t.section.classList.add('tl-target');
+  if (tl.mark.parentNode !== t.row || tl.mark.nextSibling !== t.before) t.row.insertBefore(tl.mark, t.before);
+}
+
+// Défilement automatique près des bords : la rangée, puis la page
+function tlLoop() {
+  if (!tl.active) return;
+  const t = tl.target;
+  if (t) {
+    const rb = t.row.getBoundingClientRect();
+    if (tl.lx < rb.left + 36) t.row.scrollLeft -= 9;
+    else if (tl.lx > rb.right - 36) t.row.scrollLeft += 9;
+  }
+  if (tl.ly < 80) window.scrollBy(0, -12);
+  else if (tl.ly > window.innerHeight - 80) window.scrollBy(0, 12);
+  tlMove();
+  tl.raf = requestAnimationFrame(tlLoop);
+}
+
+function tlCleanup() {
+  clearTimeout(tl.timer);
+  cancelAnimationFrame(tl.raf);
+  tl.timer = 0;
+  tl.active = false;
+  if (tl.ghost) tl.ghost.remove();
+  if (tl.mark) tl.mark.remove();
+  if (tl.card) tl.card.classList.remove('tl-lifted');
+  document.querySelectorAll('.order-section.tl-target').forEach(n => n.classList.remove('tl-target'));
+  document.body.classList.remove('tl-dragging');
+  tl.ghost = null;
+  tl.pid = null;
+}
+
+function tlCancel() {
+  tlCleanup();
+  tl.target = null;
+}
+
+// Place le Début : même ordre ou autre ordre, devant la carte visée (beforeId) ou en dernier
+function tlApplyMove(id, ordId, beforeId) {
+  const g = groups.find(x => x.id === id);
+  if (!g || g.loose || beforeId === id) return;
+  if (isPlaying) stopPlayback();
+  const others = groupsOfOrder(ordId).filter(x => x !== g);
+  groups.splice(groups.indexOf(g), 1);
+  let at;
+  if (beforeId !== null && groups.some(x => x.id === beforeId)) {
+    at = groups.indexOf(groups.find(x => x.id === beforeId));
+  } else if (others.length) {
+    at = groups.indexOf(others[others.length - 1]) + 1;
+  } else {
+    const firstLoose = groups.findIndex(x => x.loose);
+    at = firstLoose < 0 ? groups.length : firstLoose;
+  }
+  g.ord = ordId;
+  groups.splice(at, 0, g);
+  activeGroupId = g.id;
+  activeOrderId = ordId;
+  updateAll();
+  showToast('Début n° ' + orderNumber(g) + ' · Ordre ' + (orderPosition(ordId) + 1));
+}
+
+function tlDrop() {
+  const t = tl.target;
+  const id = tl.id;
+  const beforeId = t && t.before ? Number(t.before.dataset.gid) : null;
+  tlCleanup();
+  tl.target = null;
+  // Le toucher qui suit le lâcher ne doit pas sélectionner la carte
+  tl.justDropped = true;
+  setTimeout(() => { tl.justDropped = false; }, 350);
+  if (t) tlApplyMove(id, t.ordId, beforeId);
+}
+
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== tl.pid) return;
+  tl.lx = e.clientX;
+  tl.ly = e.clientY;
+  if (!tl.active) {
+    if (tl.timer && Math.hypot(e.clientX - tl.sx, e.clientY - tl.sy) > TL_TOLERANCE) tlCancel();
+    return;
+  }
+  e.preventDefault();
+  tlMove();
+});
+document.addEventListener('pointerup', (e) => {
+  if (e.pointerId !== tl.pid) return;
+  if (tl.active) tlDrop();
+  else tlCancel();
+});
+document.addEventListener('pointercancel', (e) => {
+  if (e.pointerId === tl.pid) tlCancel();
+});
+// Pendant le glisser, le doigt ne fait pas défiler la page
+document.addEventListener('touchmove', (e) => {
+  if (tl.active && e.cancelable) e.preventDefault();
+}, { passive: false });
+document.addEventListener('click', (e) => {
+  if (tl.justDropped) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}, true);
 
 // Texte « Débuts 1–3 » d'un ordre : chaque ordre recommence à 1
 function orderRangeText(id) {
-  let before = 0;
-  // (Plus utilisé pour l'affichage : la numérotation recommence à 1 dans chaque ordre)
-  for (let i = 0; i < readingOrders.length && readingOrders[i].id !== id; i++) {
-    before += groupsOfOrder(readingOrders[i].id).length;
-  }
+  // Plus de numérotation continue : chaque ordre recommence à 1
+  // (rien à compter avant cet ordre)
   const count = groupsOfOrder(id).length;
   if (count === 0) return 'vide · prochain Début n° 1';
   if (count === 1) return 'Début n° 1';
@@ -3707,6 +3997,7 @@ function buildOrderSections() {
     const count = groupsOfOrder(order.id).length;
     const section = document.createElement('div');
     section.className = 'order-section' + (multi ? ' multi' : '') + (multi && order.id === activeOrderId ? ' active' : '');
+    section.dataset.ord = order.id;
 
     if (multi) {
       const head = document.createElement('div');
@@ -4754,55 +5045,6 @@ function signatureRuntimeFactory() {
     grainTiles[key] = tile;
     return tile;
   }
-  // Texture « métal brossé » : dégradé de la matière + stries fines, peints une seule fois sur toute la surface.
-  // Les traits reprennent ensuite cette texture comme motif opaque : aucun recouvrement ne s'additionne,
-  // donc plus de bandes ni d'écailles aux jonctions, et aucune tuile qui se répète sur les grandes formes.
-  function makeTexture(mat, W, H, cell, area) {
-    var tex = document.createElement('canvas');
-    tex.width = W;
-    tex.height = H;
-    var t = tex.getContext('2d');
-
-    var g = t.createLinearGradient(area.x, area.y, area.x + area.w, area.y + area.h);
-    mat.body.forEach(function (col, i) { g.addColorStop(i / (mat.body.length - 1), col); });
-    t.fillStyle = g;
-    t.fillRect(0, 0, W, H);
-
-    // Les stries gardent la même densité et la même finesse quelle que soit la taille de la forme
-    var scale = cell / 90;
-    var count = Math.min(160000, Math.round(2200 * W * H / Math.pow(512 * scale, 2)));
-    var BUCKETS = 8;
-    var paths = [[], []];
-    for (var c = 0; c < 2; c++) {
-      for (var b = 0; b < BUCKETS; b++) paths[c].push(new Path2D());
-    }
-
-    var seed = 20240611;
-    var rand = function () {
-      seed = (seed * 1664525 + 1013904223) % 4294967296;
-      return seed / 4294967296;
-    };
-    for (var i = 0; i < count; i++) {
-      var col = rand() > 0.5 ? 0 : 1;
-      var bucket = Math.floor(rand() * BUCKETS);
-      var x = rand() * W;
-      var y = rand() * H;
-      var len = (40 + rand() * 160) * scale;
-      paths[col][bucket].moveTo(x, y);
-      paths[col][bucket].lineTo(x + len, y + (rand() - 0.5) * 4 * scale);
-    }
-
-    t.lineWidth = Math.max(0.6, scale);
-    t.lineCap = 'butt';
-    for (var cc = 0; cc < 2; cc++) {
-      for (var bb = 0; bb < BUCKETS; bb++) {
-        var alpha = (0.04 + (bb + 0.5) / BUCKETS * 0.12) * 0.45;
-        t.strokeStyle = 'rgba(' + mat.grain[cc] + ', ' + alpha.toFixed(3) + ')';
-        t.stroke(paths[cc][bb]);
-      }
-    }
-    return tex;
-  }
 
   // Rotation d'un point (en unités de carreaux) autour du centre du dessin : même sens que la grille (horaire pour un angle positif)
   function rotatePoint(data, deg, c) {
@@ -5050,9 +5292,9 @@ function sigScale(img, tw, th) {
       styles = {};
       keyList.forEach(function (key) {
         var mat = mats[key];
-        // Le grain est déjà dans la texture : le corps du trait est un motif opaque, sans surcouche
-        var tex = makeTexture(mat, W, H, cell, { x: bx, y: by, w: bw, h: bh });
-        styles[key] = { mat: mat, body: ctx.createPattern(tex, 'no-repeat'), dark: grad(mat.dark), light: grad(mat.light), grain: null };
+        var grain = ctx.createPattern(getGrainTile(mat), 'repeat');
+        if (grain && grain.setTransform) grain.setTransform(new DOMMatrix().scale(cell / 90));
+        styles[key] = { mat: mat, body: grad(mat.body), dark: grad(mat.dark), light: grad(mat.light), grain: grain };
       });
       itemStyle = itemKeys.map(function (k) { return styles[k]; });
 
@@ -5078,6 +5320,9 @@ function sigScale(img, tw, th) {
     function paintLight(c, a, e, bw, st) { line(c, a, e, bw, st.light, -bw * 0.06); }
     function paintCore(c, a, e, bw, st) {
       line(c, a, e, bw * 0.84, st.body, 0);
+      c.globalAlpha = 0.35;
+      line(c, a, e, bw * 0.84, st.grain, 0);
+      c.globalAlpha = 1;
     }
 
     function draw(tt) {
@@ -5437,7 +5682,8 @@ function buildSignatureData() {
   const sequence = getReadingSequence();
   if (!sequence.length) return null;
 
-  const plan = buildInkPlan(sequence, 95);
+  // Même cadence que l'aperçu : plus la forme est grande, plus le tracé est rapide (12 s au plus)
+  const plan = buildInkPlan(sequence, Math.max(12, Math.min(95, 12000 / sequence.length)));
   let minC = Infinity, maxC = -Infinity, minR = Infinity, maxR = -Infinity;
 
   plan.items.forEach(it => {
@@ -6188,6 +6434,15 @@ function hdMixAmbiance(base, amb, seconds) {
   return out;
 }
 
+// Durée de la vidéo : l'animation, puis l'image finale tenue, puis le fondu. Commune à l'export et à l'aperçu.
+function hdTimeline(contentFrames, fps, ambBuffer) {
+  const fadeFrames = Math.round(HD_FADE_S * fps);
+  const minHold = Math.round(HD_HOLD_S * fps);
+  const wanted = ambBuffer ? Math.ceil(ambBuffer.duration * fps) : 0;
+  const holdFrames = Math.max(minHold, wanted - contentFrames - fadeFrames);
+  return { fadeFrames: fadeFrames, holdFrames: holdFrames, frames: contentFrames + holdFrames + fadeFrames };
+}
+
 // ----- Export : chaîne commune aux deux modes -----
 // job : { picked, contentFrames, drawContent(i, ctx), makeAudio (ou null), cleanup (ou null), label }
 async function hdRunExport(job) {
@@ -6221,11 +6476,10 @@ async function hdRunExport(job) {
 
     // Durée : l'animation, puis l'image finale tenue au moins HD_HOLD_S secondes, puis le fondu.
     // Si l'ambiance est plus longue, l'image finale reste jusqu'à la fin du son et le fondu s'achève avec lui.
-    const fadeFrames = Math.round(HD_FADE_S * fps);
-    const minHold = Math.round(HD_HOLD_S * fps);
-    const wanted = ambBuffer ? Math.ceil(ambBuffer.duration * fps) : 0;
-    const holdFrames = Math.max(minHold, wanted - job.contentFrames - fadeFrames);
-    const frames = job.contentFrames + holdFrames + fadeFrames;
+    const timeline = hdTimeline(job.contentFrames, fps, ambBuffer);
+    const fadeFrames = timeline.fadeFrames;
+    const holdFrames = timeline.holdFrames;
+    const frames = timeline.frames;
 
     // 1. Sons (calculés hors ligne) et ambiance
     let audio = null;
@@ -6392,30 +6646,37 @@ function hdNormalSizer(data, runtime) {
     : { w: Math.round(side * ratio), h: side };
 }
 
-async function exportSignatureVideoHd(withSound) {
-  if (videoExporting) return;
-  if (!window.VideoEncoder || !window.VideoFrame) {
-    showToast('Export MP4 non pris en charge ici (utilisez Chrome)');
-    return;
+// Silence ajouté devant un son (la seconde de préparation qui précède l'animation)
+function hdShiftAudio(buffer, seconds) {
+  const rate = buffer.sampleRate;
+  const shift = Math.round(seconds * rate);
+  const out = new AudioBuffer({ numberOfChannels: 2, length: buffer.length + shift, sampleRate: rate });
+  for (let ch = 0; ch < 2; ch++) {
+    out.getChannelData(ch).set(buffer.getChannelData(Math.min(ch, buffer.numberOfChannels - 1)), shift);
   }
+  return out;
+}
 
+// Données de l'animation normale : exactement les mêmes pour l'aperçu et pour l'export
+async function hdNormalPrepare(withSound) {
   await signatureEnsure();
   const data = buildSignatureData();
   if (!data) {
     showToast('Aucun Début sur la grille');
-    return;
+    return null;
   }
   data.snd = withSound ? 1 : 0;
-
   const runtime = signatureRuntimeFactory();
   runtime.materials = INK_MATERIALS;
+  return { data: data, runtime: runtime, sizeFor: hdNormalSizer(data, runtime), withSound: withSound };
+}
 
-  const picked = await hdPickConfig(hdNormalSizer(data, runtime), hdLadder(document.getElementById('hdQuality').value, false));
-  if (!picked) {
-    showToast('Cet appareil ne sait pas encoder de vidéo MP4 (H.264)');
-    return;
-  }
-
+// Le travail pour une taille donnée (picked : { w, h, fps }) : l'aperçu et l'export s'en servent tous les deux
+function hdNormalJob(prep, picked) {
+  const data = prep.data;
+  const runtime = prep.runtime;
+  // Une seconde de fond vide avant le tracé, comme dans le mode Spécial
+  const lead = PLAY_LEAD_MS;
   let end = 0;
   data.items.forEach(it => { end = Math.max(end, it.t + it.d); });
 
@@ -6424,21 +6685,41 @@ async function exportSignatureVideoHd(withSound) {
   canvas.height = picked.h;
   const player = runtime.create(canvas, { data: data, fixedSize: true, sound: false });
 
-  await hdRunExport({
+  return {
     picked: picked,
     fileName: 'signature-hd.mp4',
     label: picked.w + ' × ' + picked.h + ' · ' + picked.fps + ' i/s',
-    contentFrames: Math.ceil((end + 1000) / 1000 * picked.fps),
+    contentFrames: Math.ceil((end + 1000 + lead) / 1000 * picked.fps),
     drawContent: (i, ctx) => {
-      player.draw(i * 1000 / picked.fps);
+      player.draw(i * 1000 / picked.fps - lead);
       ctx.drawImage(canvas, 0, 0);
     },
-    makeAudio: withSound ? async () => {
+    makeAudio: prep.withSound ? async () => {
       const soundPlayer = runtime.create(document.createElement('canvas'), { data: data, fixedSize: true, sound: true });
-      return soundPlayer.renderAudio ? soundPlayer.renderAudio(48000) : null;
+      const raw = soundPlayer.renderAudio ? await soundPlayer.renderAudio(48000) : null;
+      return raw ? hdShiftAudio(raw, lead / 1000) : null;
     } : null,
     cleanup: null
-  });
+  };
+}
+
+async function exportSignatureVideoHd(withSound) {
+  if (videoExporting || hdPreview.open) return;
+  if (!window.VideoEncoder || !window.VideoFrame) {
+    showToast('Export MP4 non pris en charge ici (utilisez Chrome)');
+    return;
+  }
+
+  const prep = await hdNormalPrepare(withSound);
+  if (!prep) return;
+
+  const picked = await hdPickConfig(prep.sizeFor, hdLadder(document.getElementById('hdQuality').value, false));
+  if (!picked) {
+    showToast('Cet appareil ne sait pas encoder de vidéo MP4 (H.264)');
+    return;
+  }
+
+  await hdRunExport(hdNormalJob(prep, picked));
 }
 
 // ----- Export : mode Spécial (3D) -----
@@ -6502,31 +6783,19 @@ async function hdSpecialAudio(cin, lead, seconds) {
   }
 }
 
-async function exportSpecialVideoHd(withSound) {
-  if (videoExporting) return;
-  if (!window.VideoEncoder || !window.VideoFrame) {
-    showToast('Export MP4 non pris en charge ici (utilisez Chrome)');
-    return;
-  }
-  if (specialUi.overlay) {
-    showToast('Fermez d\'abord le Play Spécial');
-    return;
-  }
-  if (isPlaying) stopPlayback();
-
+// Données du film Spécial : les mêmes pour l'aperçu et pour l'export
+async function hdSpecialPrepare(withSound) {
   await signatureEnsure();
   const data = specialBuildData();
   if (!data) {
     showToast("Placez d'abord un carreau Début");
-    return;
+    return null;
   }
+  return { data: data, withSound: withSound };
+}
 
-  const picked = await hdPickConfig(hdSpecialSize, hdLadder(document.getElementById('hdQuality').value, true));
-  if (!picked) {
-    showToast('Cet appareil ne sait pas encoder de vidéo MP4 (H.264)');
-    return;
-  }
-
+// Le travail pour une taille donnée (picked : { w, h, fps }) ; null si WebGL2 manque
+function hdSpecialJob(prep, picked) {
   // Signature : le film occupe le haut de l'image, la bande du bas lui est réservée
   const bandH = signatureFields().sig ? Math.round(picked.h * SIGNATURE_BAND) : 0;
   const subH = picked.h - bandH;
@@ -6536,21 +6805,21 @@ async function exportSpecialVideoHd(withSound) {
   let cin = null;
   let renderer = null;
   try {
-    cin = specialCompile(data, picked.w / subH);
+    cin = specialCompile(prep.data, picked.w / subH);
     renderer = new SpecialRenderer(canvas, cin, { keepBuffer: true });
   } catch (err) {
     showToast('Play Spécial indisponible sur cet appareil (WebGL2 requis)');
-    return;
+    return null;
   }
   // Image propre, comme à l'écran : ni poussières, ni étincelles, ni taches lumineuses
   renderer.updateSparks = function () { this.tips = []; };
   renderer.fillPoints = function () { return 0; };
 
-  // Une seconde de fond vide avant le film, comme à l'écran
+  // Une seconde de fond vide avant le film
   const lead = PLAY_LEAD_MS / 1000;
   const fps = picked.fps;
 
-  await hdRunExport({
+  return {
     picked: picked,
     fileName: 'special-hd.mp4',
     label: 'Spécial ' + picked.w + ' × ' + picked.h + ' · ' + fps + ' i/s',
@@ -6573,10 +6842,211 @@ async function exportSpecialVideoHd(withSound) {
         signatureStamp(ctx, picked.w, picked.h, Math.min(1, i / fps / 1.2));
       }
     },
-    makeAudio: withSound ? seconds => hdSpecialAudio(cin, lead, seconds) : null,
+    makeAudio: prep.withSound ? seconds => hdSpecialAudio(cin, lead, seconds) : null,
     cleanup: () => { renderer.dispose(); }
-  });
+  };
 }
+
+async function exportSpecialVideoHd(withSound) {
+  if (videoExporting || hdPreview.open) return;
+  if (!window.VideoEncoder || !window.VideoFrame) {
+    showToast('Export MP4 non pris en charge ici (utilisez Chrome)');
+    return;
+  }
+  if (specialUi.overlay) {
+    showToast('Fermez d\'abord le Play Spécial');
+    return;
+  }
+  if (isPlaying) stopPlayback();
+
+  const prep = await hdSpecialPrepare(withSound);
+  if (!prep) return;
+
+  const picked = await hdPickConfig(hdSpecialSize, hdLadder(document.getElementById('hdQuality').value, true));
+  if (!picked) {
+    showToast('Cet appareil ne sait pas encoder de vidéo MP4 (H.264)');
+    return;
+  }
+
+  const job = hdSpecialJob(prep, picked);
+  if (!job) return;
+  await hdRunExport(job);
+}
+
+// ----- Aperçu : la même chaîne que l'export (images, durée, signature, ambiance, sons, fondu), jouée à l'écran -----
+const hdPreview = { open: false };
+const HD_PREVIEW_SIDE = 1280;
+
+// Le contexte audio est créé tout de suite (pendant le toucher) pour que le son soit autorisé
+function hdPreviewAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const actx = new AC();
+    if (actx.resume) actx.resume().catch(() => {});
+    return actx;
+  } catch (err) {
+    return null;
+  }
+}
+
+async function hdPreviewRun(job, actx) {
+  hdPreview.open = true;
+  const picked = job.picked;
+  const fps = picked.fps;
+  const bg = document.getElementById('hdBgColor').value || '#000000';
+
+  const overlay = document.createElement('div');
+  overlay.className = 'hd-preview';
+  overlay.style.backgroundColor = bg;
+  const canvas = document.createElement('canvas');
+  canvas.width = picked.w;
+  canvas.height = picked.h;
+  const note = document.createElement('div');
+  note.className = 'hd-preview-note';
+  note.textContent = "Préparation de l'aperçu…";
+  overlay.appendChild(canvas);
+  overlay.appendChild(note);
+  document.body.appendChild(overlay);
+
+  let stopped = false;
+  let raf = 0;
+  let source = null;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(raf);
+    try { if (source) source.stop(); } catch (err) {}
+    try { if (actx) actx.close(); } catch (err) {}
+    overlay.remove();
+    try { if (job.cleanup) job.cleanup(); } catch (err) {}
+    hdPreview.open = false;
+  };
+  overlay.addEventListener('click', stop);
+
+  try {
+    // Ambiance : sa durée peut allonger l'aperçu, comme l'export
+    const ambiance = hdAmbianceRead();
+    let ambBuffer = null;
+    if (ambiance) {
+      try {
+        ambBuffer = await hdAmbianceDecode(ambiance.url);
+      } catch (err) {
+        showToast('Ambiance introuvable : aperçu sans ambiance');
+      }
+    }
+    if (stopped) return;
+    const tl = hdTimeline(job.contentFrames, fps, ambBuffer);
+    const seconds = tl.frames / fps;
+
+    let buffer = null;
+    if (job.makeAudio || ambBuffer) {
+      note.textContent = 'Préparation des sons…';
+      await hdWait(30);
+      if (job.makeAudio) {
+        try {
+          buffer = await job.makeAudio(seconds);
+        } catch (err) {
+          buffer = null;
+        }
+      }
+      if (ambBuffer) buffer = hdMixAmbiance(buffer, ambBuffer, seconds);
+      if (buffer) buffer = hdFitAudio(buffer, seconds, (job.contentFrames + tl.holdFrames) / fps);
+    }
+    if (stopped) return;
+
+    const ctx = canvas.getContext('2d');
+    const frame = document.createElement('canvas');
+    frame.width = picked.w;
+    frame.height = picked.h;
+    const fctx = frame.getContext('2d');
+    const drawFrame = f => {
+      fctx.fillStyle = bg;
+      fctx.fillRect(0, 0, picked.w, picked.h);
+      job.drawContent(f, fctx);
+      ctx.drawImage(frame, 0, 0);
+    };
+
+    note.textContent = 'Durée ' + hdDurationText(seconds) + ' · identique à l\'export · touchez pour fermer';
+    let t0 = performance.now();
+    if (buffer && actx) {
+      try {
+        await actx.resume();
+        source = actx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(actx.destination);
+        source.start();
+      } catch (err) {
+        source = null;
+      }
+    }
+    t0 = performance.now();
+    let heldDrawn = false;
+    const tick = () => {
+      if (stopped) return;
+      const f = (performance.now() - t0) / 1000 * fps;
+      if (f >= tl.frames) {
+        stop();
+        return;
+      }
+      if (f < job.contentFrames) {
+        drawFrame(f);
+      } else {
+        // Image finale tenue, puis fondu vers la couleur du fond
+        if (!heldDrawn) {
+          drawFrame(job.contentFrames - 1);
+          heldDrawn = true;
+        }
+        ctx.drawImage(frame, 0, 0);
+        if (f >= job.contentFrames + tl.holdFrames) {
+          ctx.globalAlpha = Math.min(1, (f - job.contentFrames - tl.holdFrames + 1) / tl.fadeFrames);
+          ctx.fillStyle = bg;
+          ctx.fillRect(0, 0, picked.w, picked.h);
+          ctx.globalAlpha = 1;
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  } catch (err) {
+    showToast('Aperçu impossible : ' + (err && err.message ? err.message : err));
+    stop();
+  }
+}
+
+function hdPreviewSize(sizeFor) {
+  const size = sizeFor(HD_PREVIEW_SIDE);
+  return { w: size.w - (size.w % 2), h: size.h - (size.h % 2), fps: 60 };
+}
+
+async function previewNormal() {
+  if (videoExporting || hdPreview.open || specialUi.overlay) return;
+  if (groups.length === 0) {
+    showToast('Aucun Début sur la grille');
+    return;
+  }
+  const actx = hdPreviewAudio();
+  const prep = await hdNormalPrepare(!!(inkOptions.dots || inkOptions.strokes));
+  if (!prep) {
+    if (actx) actx.close();
+    return;
+  }
+  await hdPreviewRun(hdNormalJob(prep, hdPreviewSize(prep.sizeFor)), actx);
+}
+
+async function previewSpecial() {
+  if (videoExporting || hdPreview.open || specialUi.overlay) return;
+  const actx = hdPreviewAudio();
+  const prep = await hdSpecialPrepare(specialSoundsOn());
+  const job = prep ? hdSpecialJob(prep, hdPreviewSize(hdSpecialSize)) : null;
+  if (!job) {
+    if (actx) actx.close();
+    return;
+  }
+  await hdPreviewRun(job, actx);
+}
+
+playBtn.addEventListener('click', previewNormal);
+document.getElementById('playSpecialBtn').addEventListener('click', previewSpecial);
 
 // Bouton Ambiance : un toucher applique le lien du presse-papiers, un appui long propose la suppression
 const hdAmbianceBtn = document.getElementById('hdAmbianceBtn');
@@ -7007,14 +7477,13 @@ function drawInk(now) {
     // Un son par carreau atteint (on ignore ceux dépassés de plus de 250 ms après un à-coup)
     for (let i = s.lastIdx + 1; i <= idx; i++) {
       if (tt - items[i].t < 250) inkSoundForItem(s, items[i]);
-      // La frise suit le premier ordre de lecture (les autres jouent en même temps)
-      if ((items[i].lane || 0) <= 0 && s.lastGroup !== items[i].groupId) {
-        s.lastGroup = items[i].groupId;
-        renderTimeline(s.lastGroup);
-      }
     }
     s.lastIdx = idx;
     if (navigator.vibrate) navigator.vibrate(6);
+    if (s.lastGroup !== items[idx].groupId) {
+      s.lastGroup = items[idx].groupId;
+      renderTimeline(s.lastGroup);
+    }
   }
 
 // Le centre dépasse un carreau : deux carreaux voisins ne laissent jamais de fente
@@ -7036,6 +7505,9 @@ const baseW = cell * 1.3 * thicknessFactor();
   const paintLight = (c, a, e, bw, st) => stroke(c, a, e, bw, st.light, -bw * 0.06);
   const paintCore = (c, a, e, bw, st) => {
     stroke(c, a, e, bw * 0.84, st.body, 0);
+    c.globalAlpha = 0.35;
+    stroke(c, a, e, bw * 0.84, st.grain, 0);
+    c.globalAlpha = 1;
   };
 
   // Carreaux terminés : dessinés une seule fois dans les couches de cache (une couche par effet)
@@ -7177,65 +7649,45 @@ function createGoldInk(s) {
     if (styles[key]) return styles[key];
     const mat = INK_MATERIALS[key] || INK_MATERIALS[defaultMaterial()];
 
-    // Texture de métal brossé peinte une seule fois sur toute la surface, dans le repère des couches
-    const tf = s.bodyLayer.ctx.getTransform();
+    // Grain de métal brossé : petite tuile de stries fines, teintée selon la matière
     const tile = document.createElement('canvas');
-    tile.width = s.bodyLayer.canvas.width;
-    tile.height = s.bodyLayer.canvas.height;
+    tile.width = 512;
+    tile.height = 512;
     const tctx = tile.getContext('2d');
     let seed = 20240611;
-    const grainRand = () => {
+    const rand = () => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
       return seed / 4294967296;
     };
 
-    // Fond : le dégradé de la matière ; les stries gardent la même finesse quelle que soit la taille de la forme
-    const grad = tctx.createLinearGradient(0, 0, tile.width, tile.height);
-    mat.body.forEach((color, i) => grad.addColorStop(i / (mat.body.length - 1), color));
-    tctx.fillStyle = grad;
-    tctx.fillRect(0, 0, tile.width, tile.height);
-
-    const scale = s.cell * tf.a / 90;
-    const BUCKETS = 8;
-    const paths = [[], []];
-    for (let c = 0; c < 2; c++) {
-      for (let b = 0; b < BUCKETS; b++) paths[c].push(new Path2D());
-    }
-    tctx.lineWidth = Math.max(0.6, scale);
-    tctx.lineCap = 'butt';
-    // Stries réparties sur toute la surface (aucune tuile qui se répète)
-    const count = Math.min(160000, Math.round(2200 * tile.width * tile.height / Math.pow(512 * scale, 2)));
-    for (let i = 0; i < count; i++) {
-      const light = grainRand() > 0.5 ? 0 : 1;
-      const bucket = Math.floor(grainRand() * BUCKETS);
-      const x = grainRand() * tile.width;
-      const y = grainRand() * tile.height;
-      const len = (40 + grainRand() * 160) * scale;
-      paths[light][bucket].moveTo(x, y);
-      paths[light][bucket].lineTo(x + len, y + (grainRand() - 0.5) * 4 * scale);
+    tctx.lineWidth = 1;
+    for (let i = 0; i < 2200; i++) {
+      const isLight = rand() > 0.5;
+      const a = 0.04 + rand() * 0.12;
+      tctx.strokeStyle = isLight
+        ? 'rgba(' + mat.grain[0] + ', ' + a.toFixed(3) + ')'
+        : 'rgba(' + mat.grain[1] + ', ' + a.toFixed(3) + ')';
+      const x = rand() * 512;
+      const y = rand() * 512;
+      const len = 40 + rand() * 160;
+      const slope = (rand() - 0.5) * 4;
+      tctx.beginPath();
+      tctx.moveTo(x, y);
+      tctx.lineTo(x + len, y + slope);
+      tctx.stroke();
     }
 
-    // Les stries sont peintes sur le fond, puis la texture devient un motif opaque :
-    // les recouvrements des carreaux ne s'additionnent plus (plus d'écailles aux jonctions)
-    for (let c = 0; c < 2; c++) {
-      for (let b = 0; b < BUCKETS; b++) {
-        const alpha = (0.04 + (b + 0.5) / BUCKETS * 0.12) * 0.45;
-        tctx.strokeStyle = 'rgba(' + mat.grain[c] + ', ' + alpha.toFixed(3) + ')';
-        tctx.stroke(paths[c][b]);
-      }
-    }
-    const grain = s.ctx.createPattern(tile, 'no-repeat');
-    // Motif aligné pixel à pixel sur les couches (même repère)
+    const grain = s.ctx.createPattern(tile, 'repeat');
     if (grain && grain.setTransform) {
-      grain.setTransform(tf.inverse());
+      grain.setTransform(new DOMMatrix().scale(s.cell / 90));
     }
 
     styles[key] = {
       mat: mat,
-      body: grain,
+      body: makeGradient(mat.body),
       dark: makeGradient(mat.dark),
       light: makeGradient(mat.light),
-      grain: null
+      grain: grain
     };
     return styles[key];
   };
@@ -7269,53 +7721,6 @@ function createGoldInk(s) {
     light2: makeLayer(),
     layer: makeLayer()
   };
-}
-// Texture « métal brossé » : dégradé de la matière + stries fines (aucune tuile qui se répète), dans un canvas de la taille des couches
-function inkMakeTexture(mat, W, H, cellDev) {
-  const tex = document.createElement('canvas');
-  tex.width = W;
-  tex.height = H;
-  const t = tex.getContext('2d');
-
-  const g = t.createLinearGradient(0, 0, W, H);
-  mat.body.forEach((col, i) => g.addColorStop(i / (mat.body.length - 1), col));
-  t.fillStyle = g;
-  t.fillRect(0, 0, W, H);
-
-  // Les stries gardent la même densité et la même finesse quelle que soit la taille de la forme
-  const scale = cellDev / 90;
-  const count = Math.min(160000, Math.round(2200 * W * H / Math.pow(512 * scale, 2)));
-  const BUCKETS = 8;
-  const paths = [[], []];
-  for (let c = 0; c < 2; c++) {
-    for (let b = 0; b < BUCKETS; b++) paths[c].push(new Path2D());
-  }
-
-  let seed = 20240611;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) % 4294967296;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < count; i++) {
-    const col = rand() > 0.5 ? 0 : 1;
-    const bucket = Math.floor(rand() * BUCKETS);
-    const x = rand() * W;
-    const y = rand() * H;
-    const len = (40 + rand() * 160) * scale;
-    paths[col][bucket].moveTo(x, y);
-    paths[col][bucket].lineTo(x + len, y + (rand() - 0.5) * 4 * scale);
-  }
-
-  t.lineWidth = Math.max(0.6, scale);
-  t.lineCap = 'butt';
-  for (let c = 0; c < 2; c++) {
-    for (let b = 0; b < BUCKETS; b++) {
-      const alpha = (0.04 + (b + 0.5) / BUCKETS * 0.12) * 0.45;
-      t.strokeStyle = 'rgba(' + mat.grain[c] + ', ' + alpha.toFixed(3) + ')';
-      t.stroke(paths[c][b]);
-    }
-  }
-  return tex;
 }
 function startInk(sequence, stepDelay) {
   stopInk();
@@ -7538,21 +7943,18 @@ function fitFullscreenView() {
 
   const margin = 50;
   const availW = Math.max(vw - margin * 2, vw * 0.3);
-  // Signature : le bas de la fenêtre lui est réservé
-  const bandH = signatureFields().sig ? vh * SIGNATURE_BAND : 0;
-  const availH = Math.max(vh - bandH - margin * 2, (vh - bandH) * 0.3);
+  const availH = Math.max(vh - margin * 2, vh * 0.3);
   const k = Math.max(0.05, Math.min(60, availW / rotW, availH / rotH));
 
   // La grille est centrée dans la fenêtre : on vise le centre de la fenêtre
   const gridLeft = (vw - size) / 2;
   const gridTop = (vh - size) / 2;
-  const target = { x: vw / 2 - gridLeft, y: (vh - bandH) / 2 - gridTop };
+  const target = { x: vw / 2 - gridLeft, y: vh / 2 - gridTop };
   const c = rot(cx - half, cy - half);
 
   view.scale = k / getRotationFit();
   view.x = target.x - k * c.x - half * view.scale;
   view.y = target.y - k * c.y - half * view.scale;
-  signatureOverlayLayout(vw, vh);
 }
 function enterFullscreen(sequence) {
   if (fs.active) return;
@@ -7758,17 +8160,6 @@ function remapGroups(list, oldCols) {
   return list.map(g => {
     if (!g) return g;
     const normals = Array.isArray(g.normalIndices) ? g.normalIndices : [];
-    // Un objet libre est décalé de la même façon que les carreaux (ses positions sont en colonnes / rangées)
-    if (g.free && Array.isArray(g.free.pts)) {
-      const f = g.free;
-      return Object.assign({}, g, {
-        free: Object.assign({}, f, {
-          pts: f.pts.map(p => [p[0] + offset, p[1] + offset]),
-          cx: f.cx + offset,
-          cy: f.cy + offset
-        })
-      });
-    }
 return {
   id: g.id,
   startIndex: g.loose ? null : convert(g.startIndex),
@@ -7919,42 +8310,7 @@ function redo() {
 function syncProjectName() {
   const project = getCurrentProject();
   projectNameEl.value = project ? project.name : '';
-  syncProjectTitle();
 }
-// ===== Barre du haut : le nom du projet ouvre le choix des projets, la roue ouvre les autres actions =====
-function syncProjectTitle() {
-  document.getElementById('projectTitleLabel').textContent = projectNameEl.value.trim() || 'Sans titre';
-}
-
-// which : 'picker' (liste des projets), 'menu' (autres actions) ou null (tout fermer)
-function setProjectPanel(which) {
-  const picker = which === 'picker';
-  const menu = which === 'menu';
-  document.getElementById('projectPicker').hidden = !picker;
-  document.getElementById('projectMenu').hidden = !menu;
-  document.getElementById('projectTitleBtn').setAttribute('aria-expanded', String(picker));
-  document.getElementById('projectMenuBtn').classList.toggle('on', menu);
-}
-
-document.getElementById('projectTitleBtn').addEventListener('click', () => {
-  setProjectPanel(document.getElementById('projectPicker').hidden ? 'picker' : null);
-});
-document.getElementById('projectMenuBtn').addEventListener('click', () => {
-  setProjectPanel(document.getElementById('projectMenu').hidden ? 'menu' : null);
-});
-projectNameEl.addEventListener('input', syncProjectTitle);
-projectNameEl.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') setProjectPanel(null);
-});
-// Choisir un projet referme la liste (le bouton Suppr. la laisse ouverte)
-projectListEl.addEventListener('click', (e) => {
-  if (e.target.closest('.project-item') && !e.target.closest('.project-del')) setProjectPanel(null);
-});
-// Un appui en dehors de la barre referme les panneaux
-document.addEventListener('pointerdown', (e) => {
-  if (!document.getElementById('projectBar').contains(e.target)) setProjectPanel(null);
-});
-syncProjectTitle();
 function loadProject(id) {
   const project = store.projects.find(p => p.id === id);
   if (!project) return;
@@ -8120,49 +8476,6 @@ function renderProjects() {
       cells.push(cell);
     }
 
-    // Bouton Play : masque la grille et fusionne les carreaux en une forme continue fluide
-    playBtn.addEventListener('click', () => {
-      if (isPlaying) {
-        stopPlayback();
-        return;
-      }
-
-      if (groups.length === 0) {
-        showToast("Aucun Début sur la grille");
-        return;
-      }
-
-      const sequence = [];
-      getReadingSequence().forEach(entry => {
-        sequence.push(entry);
-      });
-
-      if (sequence.length === 0) return;
-
-      isPlaying = true;
-      playBtn.classList.add('active');
-      if (navigator.vibrate) navigator.vibrate(20);
-      enterFullscreen(sequence);
-
-      // Passe la grille en mode invisible et soude les carreaux sans espacement
-      cells.forEach(c => c.classList.remove('dimmed', 'revealed'));
-      gridEl.classList.add('is-playing');
-
-      // Plus la forme est grande, plus le tracé est rapide (12 s maximum)
-      const stepDelay = Math.max(12, Math.min(95, 12000 / sequence.length));
-      startInk(sequence, stepDelay);
-      sequence.forEach((item, step) => {
-        const t = setTimeout(() => {
-          // Le tracé, la frise et le haptique sont gérés par drawInk (canvas)
-
-          if (step === sequence.length - 1) {
-            // La fin (fondu puis retour à la grille) est gérée par drawInk
-          }
-        }, INK_DELAY + step * stepDelay);
-
-        playTimeouts.push(t);
-      });
-    });
 projectNameEl.addEventListener('input', () => {
   const project = getCurrentProject();
   if (!project) return;
@@ -8549,7 +8862,7 @@ function specialBuildData() {
   const sequence = getReadingSequence();
   if (!sequence.length) return null;
 
-  const plan = buildInkPlan(sequence, 95, true);
+  const plan = buildInkPlan(sequence, 95);
   let minC = Infinity, maxC = -Infinity, minR = Infinity, maxR = -Infinity;
   plan.items.forEach(it => {
     [it.to].concat(it.froms).forEach(idx => {
@@ -8737,16 +9050,6 @@ function specialCompile(data, aspect) {
     const hh = (all.y1 - all.y0) / 2 + 1.5;
     return Math.max(hh / th, hw / (th * aspect)) * 1.1 + 0.6;
   };
-  // Plans resserrés sur un élément : la caméra reste assez loin pour que tout l'élément tienne dans l'image
-  const ZOOM_OUT = 1.2;
-  const unitFit = (box, fov, margin) => {
-    const th = Math.tan(fov * deg / 2);
-    const hw = (box.x1 - box.x0) / 2 + 1.6;
-    const hh = (box.y1 - box.y0) / 2 + 1.6;
-    const own = Math.max(hh / th, hw / (th * aspect)) * margin;
-    // Jamais plus près que 50 % de la distance qui cadre tout le dessin : pas de plan trop serré, même sur un petit élément
-    return Math.max(own, fitDist(fov) * 0.5);
-  };
 
   // Chaque plan : pose(t) = { pos, tgt, fov, roll }
   const shots = [];
@@ -8787,65 +9090,57 @@ function specialCompile(data, aspect) {
     let pose;
 
     if (kind === 'push') {
-      const dFar = Math.max((b.r * 2.3 + 10) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
-      const dNear = Math.max((b.r * 1.3 + 6.5) * dm * ZOOM_OUT, unitFit(b, 34, 1.2));
       pose = t => {
         const e = specialSmooth(prog(t));
         const tg = mixTip(t, 0.75);
         return {
-          pos: orbitPos(tg, specialLerp(dFar, dNear, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
+          pos: orbitPos(tg, specialLerp((b.r * 2.3 + 10) * dm, (b.r * 1.3 + 6.5) * dm, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
           tgt: tg, fov: specialLerp(42, 34, e), roll: side * 0.03 * (1 - e)
         };
       };
     } else if (kind === 'orbit') {
-      const dOrbit = Math.max((b.r * 2.0 + 9.5) * dm * ZOOM_OUT, unitFit(b, 42, 1.15));
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.35);
         return {
-          pos: orbitPos(tg, dOrbit, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
+          pos: orbitPos(tg, (b.r * 2.0 + 9.5) * dm, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
           tgt: tg, fov: 42, roll: 0
         };
       };
     } else if (kind === 'rake') {
-      const dRake = Math.max((b.r * 1.7 + 8) * dm * ZOOM_OUT, unitFit(b, 36, 1.15));
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.6);
         return {
-          pos: orbitPos(tg, dRake, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
+          pos: orbitPos(tg, (b.r * 1.7 + 8) * dm, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
           tgt: tg, fov: 36, roll: side * 0.02
         };
       };
     } else if (kind === 'crane') {
-      const dHigh = Math.max((b.r * 1.9 + 10) * dm * ZOOM_OUT, unitFit(b, 38, 1.2));
-      const dLow = Math.max((b.r * 1.5 + 8) * dm * ZOOM_OUT, unitFit(b, 38, 1.15));
       pose = t => {
         const u1 = prog(t);
         const e = specialSmooth(u1);
         const tg = mixTip(t, 0.5);
         return {
-          pos: orbitPos(tg, specialLerp(dHigh, dLow, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
+          pos: orbitPos(tg, specialLerp((b.r * 1.9 + 10) * dm, (b.r * 1.5 + 8) * dm, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
           tgt: tg, fov: 38, roll: 0
         };
       };
     } else if (kind === 'macro') {
-      // Gros plan sur la pointe, mais à une distance confortable : on garde le contexte autour du trait
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.95);
         return {
-          pos: orbitPos(tg, Math.max((10 + b.r * 0.5) * dm * specialLerp(1.15, 0.95, u1), fitDist(34) * 0.35), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
-          tgt: tg, fov: 34, roll: -side * 0.025 * Math.sin(u1 * 3)
+          pos: orbitPos(tg, (6.2 + b.r * 0.3) * dm * specialLerp(1.15, 0.95, u1), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
+          tgt: tg, fov: 32, roll: -side * 0.025 * Math.sin(u1 * 3)
         };
       };
     } else {
-      const dTop = Math.max((b.r * 2.3 + 11) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
       pose = t => {
         const u1 = prog(t);
         const tg = [b.cx, b.cy, Z];
         return {
-          pos: orbitPos(tg, dTop, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
+          pos: orbitPos(tg, (b.r * 2.3 + 11) * dm, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
           tgt: tg, fov: 42, roll: 0
         };
       };
@@ -9740,12 +10035,8 @@ const PLAY_LEAD_MS = 1000;
 function specialSizeCanvas() {
   const u = specialUi;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  // Signature : le film occupe le haut de l'écran, le bas est réservé et se fond dans le fond
-  const band = signatureFields().sig ? SIGNATURE_BAND : 0;
-  u.canvas.style.height = (100 * (1 - band)) + '%';
-  u.canvas.style.webkitMaskImage = u.canvas.style.maskImage = band ? 'linear-gradient(to bottom, #000 93%, transparent 100%)' : '';
   let w = Math.max(2, Math.round(u.overlay.clientWidth * dpr));
-  let h = Math.max(2, Math.round(u.overlay.clientHeight * (1 - band) * dpr));
+  let h = Math.max(2, Math.round(u.overlay.clientHeight * dpr));
   const k = Math.min(1, Math.sqrt(2400000 / (w * h)));
   w = Math.max(2, Math.round(w * k));
   h = Math.max(2, Math.round(h * k));
@@ -10022,7 +10313,6 @@ function openSpecial() {
   overlay.className = 'special-overlay';
   overlay.innerHTML = '<canvas class="special-canvas"></canvas>';
   document.body.appendChild(overlay);
-  signatureAddToSpecial(overlay);
 
   u.overlay = overlay;
   u.canvas = overlay.querySelector('.special-canvas');
@@ -10069,7 +10359,6 @@ function openSpecial() {
   u.raf = requestAnimationFrame(specialFrame);
 }
 
-document.getElementById('playSpecialBtn').addEventListener('click', openSpecial);
 // Déplacer au doigt : appui long sur un Début (ou sur un élément en mode Déplacer), puis glisser (aimanté aux carreaux)
 const DRAG_HOLD_MS = 450;
 const DRAG_TOLERANCE = 7;
