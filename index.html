@@ -1585,7 +1585,7 @@
   </div>
 </div>
 <div class="options-group" id="exportHdGroup">
-  <span class="options-hint">Vidéo MP4 très haute qualité : chaque image est calculée une par une, sans en perdre (lent, laissez l'écran allumé). Le MP4 n'a pas de transparence : choisissez la couleur du fond. La dernière image reste 5 secondes puis s'efface en fondu.</span>
+  <span class="options-hint">Vidéo MP4 très haute qualité : chaque image est calculée une par une, sans en perdre (lent, laissez l'écran allumé). Le MP4 n'a pas de transparence : choisissez la couleur du fond. La dernière image reste au moins 5 secondes (jusqu'à la fin du son d'ambiance s'il est plus long), puis s'efface en fondu. L'ambiance ne se répète pas.</span>
   <div class="hd-controls">
     <select id="hdQuality" class="hd-select" aria-label="Qualité de la vidéo">
       <option value="high" selected>Très haute · 60 i/s (animation 2560 px · Spécial 1920 px)</option>
@@ -5626,7 +5626,8 @@ function hdAmbianceAskDelete() {
   }
 }
 
-// Mélange l'ambiance au son calculé (ou la seule ambiance) : bouclée en fondu enchaîné si elle est plus courte que la vidéo
+// Mélange l'ambiance au son calculé (ou la seule ambiance) : elle ne se répète jamais.
+// Plus courte que la vidéo, elle s'arrête et la suite se fait sans ambiance ; plus longue, elle est coupée avec la vidéo.
 function hdMixAmbiance(base, amb, seconds) {
   const rate = 48000;
   const length = Math.ceil(seconds * rate);
@@ -5639,9 +5640,6 @@ function hdMixAmbiance(base, amb, seconds) {
     for (let i = 0; i < data.length; i += 7) peak = Math.max(peak, Math.abs(data[i]));
   }
   const gain = peak > 0 ? Math.min(3, 0.5 / peak) : 1;
-
-  const cross = Math.max(1, Math.min(Math.round(1.5 * rate), Math.floor(amb.length / 4)));
-  const period = Math.max(1, amb.length - cross);
   const fadeIn = Math.round(1.2 * rate);
 
   for (let ch = 0; ch < 2; ch++) {
@@ -5649,16 +5647,7 @@ function hdMixAmbiance(base, amb, seconds) {
     const a = amb.getChannelData(Math.min(ch, amb.numberOfChannels - 1));
     const src = base ? base.getChannelData(Math.min(ch, base.numberOfChannels - 1)) : null;
     for (let i = 0; i < length; i++) {
-      const k = Math.floor(i / period);
-      const p = i - k * period;
-      let v;
-      if (k > 0 && p < cross && period + p < a.length) {
-        const w = p / cross;
-        v = a[p] * w + a[period + p] * (1 - w);
-      } else {
-        v = a[Math.min(p, a.length - 1)];
-      }
-      v *= gain * (i < fadeIn ? i / fadeIn : 1);
+      let v = i < a.length ? a[i] * gain * (i < fadeIn ? i / fadeIn : 1) : 0;
       if (src && i < src.length) v += src[i];
       dst[i] = Math.max(-1, Math.min(1, v));
     }
@@ -5684,14 +5673,30 @@ async function hdRunExport(job) {
       if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen');
     } catch (err) {}
 
-    const holdFrames = Math.round(HD_HOLD_S * fps);
+    // 0. Ambiance : sa durée peut allonger la vidéo (l'image finale reste jusqu'à la fin du son)
+    const ambiance = hdAmbianceRead();
+    let ambBuffer = null;
+    if (ambiance) {
+      ui.set("Chargement de l'ambiance…", 0);
+      try {
+        ambBuffer = await hdAmbianceDecode(ambiance.url);
+      } catch (err) {
+        showToast('Ambiance introuvable : vidéo sans ambiance');
+      }
+    }
+    if (cancelled) return;
+
+    // Durée : l'animation, puis l'image finale tenue au moins HD_HOLD_S secondes, puis le fondu.
+    // Si l'ambiance est plus longue, l'image finale reste jusqu'à la fin du son et le fondu s'achève avec lui.
     const fadeFrames = Math.round(HD_FADE_S * fps);
+    const minHold = Math.round(HD_HOLD_S * fps);
+    const wanted = ambBuffer ? Math.ceil(ambBuffer.duration * fps) : 0;
+    const holdFrames = Math.max(minHold, wanted - job.contentFrames - fadeFrames);
     const frames = job.contentFrames + holdFrames + fadeFrames;
 
     // 1. Sons (calculés hors ligne) et ambiance
-    const ambiance = hdAmbianceRead();
     let audio = null;
-    if (job.makeAudio || ambiance) {
+    if (job.makeAudio || ambBuffer) {
       ui.set('Préparation des sons…', 0);
       await hdWait(30);
       let buffer = null;
@@ -5702,14 +5707,7 @@ async function hdRunExport(job) {
           buffer = null;
         }
       }
-      if (ambiance) {
-        ui.set("Chargement de l'ambiance…", 0);
-        try {
-          buffer = hdMixAmbiance(buffer, await hdAmbianceDecode(ambiance.url), frames / fps);
-        } catch (err) {
-          showToast("Ambiance introuvable : vidéo sans ambiance");
-        }
-      }
+      if (ambBuffer) buffer = hdMixAmbiance(buffer, ambBuffer, frames / fps);
       if (buffer) audio = await hdEncodeAudio(hdFitAudio(buffer, frames / fps, (job.contentFrames + holdFrames) / fps), isCancelled);
       if (!audio) showToast('Sons non pris en charge ici : vidéo sans son');
     }
@@ -5747,6 +5745,7 @@ async function hdRunExport(job) {
     const videoText = 'Vidéo de ' + hdDurationText(frames / fps) + ' · ' + frames + ' images';
     ui.info(videoText + ' · estimation de la durée en cours…');
     let warmAt = 0;
+    let holdSource = null;
     let perContent = null;
     for (let i = 0; i < frames; i++) {
       if (cancelled || failure) break;
@@ -5767,7 +5766,15 @@ async function hdRunExport(job) {
         octx.globalAlpha = 1;
       }
 
-      const vf = new VideoFrame(out, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+      // L'image finale tenue est copiée une seule fois, puis simplement réutilisée : pas de recopie des pixels
+      const stamp = { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) };
+      let vf;
+      if (i >= job.contentFrames && i < job.contentFrames + holdFrames) {
+        if (!holdSource) holdSource = new VideoFrame(out, stamp);
+        vf = new VideoFrame(holdSource, stamp);
+      } else {
+        vf = new VideoFrame(out, stamp);
+      }
       encoder.encode(vf, { keyFrame: i % (fps * 2) === 0 });
       vf.close();
 
@@ -5780,7 +5787,7 @@ async function hdRunExport(job) {
           // Les images immobiles (fin et fondu) coûtent beaucoup moins que les images calculées
           const contentLeft = Math.max(0, job.contentFrames - (i + 1));
           const staticLeft = frames - Math.max(i + 1, job.contentFrames);
-          left = (contentLeft * perContent + staticLeft * perContent * 0.4) / 1000;
+          left = (contentLeft * perContent + staticLeft * perContent * 0.2) / 1000;
           ui.info(videoText + ' · durée estimée du calcul : environ ' + hdDurationText((Date.now() - started) / 1000 + left));
         }
         ui.set('Image ' + (i + 1) + ' / ' + frames + ' · ' + job.label + (left !== null ? ' · reste ~' + hdDurationText(left) : ''), done);
@@ -5791,6 +5798,10 @@ async function hdRunExport(job) {
     if (!cancelled && !failure) {
       ui.set('Finalisation…', 1);
       await encoder.flush();
+    }
+    if (holdSource) {
+      holdSource.close();
+      holdSource = null;
     }
     try {
       encoder.close();
@@ -8072,6 +8083,16 @@ function specialCompile(data, aspect) {
     const hh = (all.y1 - all.y0) / 2 + 1.5;
     return Math.max(hh / th, hw / (th * aspect)) * 1.1 + 0.6;
   };
+  // Plans resserrés sur un élément : la caméra reste assez loin pour que tout l'élément tienne dans l'image
+  const ZOOM_OUT = 1.2;
+  const unitFit = (box, fov, margin) => {
+    const th = Math.tan(fov * deg / 2);
+    const hw = (box.x1 - box.x0) / 2 + 1.6;
+    const hh = (box.y1 - box.y0) / 2 + 1.6;
+    const own = Math.max(hh / th, hw / (th * aspect)) * margin;
+    // Jamais plus près que 50 % de la distance qui cadre tout le dessin : pas de plan trop serré, même sur un petit élément
+    return Math.max(own, fitDist(fov) * 0.5);
+  };
 
   // Chaque plan : pose(t) = { pos, tgt, fov, roll }
   const shots = [];
@@ -8112,57 +8133,65 @@ function specialCompile(data, aspect) {
     let pose;
 
     if (kind === 'push') {
+      const dFar = Math.max((b.r * 2.3 + 10) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
+      const dNear = Math.max((b.r * 1.3 + 6.5) * dm * ZOOM_OUT, unitFit(b, 34, 1.2));
       pose = t => {
         const e = specialSmooth(prog(t));
         const tg = mixTip(t, 0.75);
         return {
-          pos: orbitPos(tg, specialLerp((b.r * 2.3 + 10) * dm, (b.r * 1.3 + 6.5) * dm, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
+          pos: orbitPos(tg, specialLerp(dFar, dNear, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
           tgt: tg, fov: specialLerp(42, 34, e), roll: side * 0.03 * (1 - e)
         };
       };
     } else if (kind === 'orbit') {
+      const dOrbit = Math.max((b.r * 2.0 + 9.5) * dm * ZOOM_OUT, unitFit(b, 42, 1.15));
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.35);
         return {
-          pos: orbitPos(tg, (b.r * 2.0 + 9.5) * dm, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
+          pos: orbitPos(tg, dOrbit, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
           tgt: tg, fov: 42, roll: 0
         };
       };
     } else if (kind === 'rake') {
+      const dRake = Math.max((b.r * 1.7 + 8) * dm * ZOOM_OUT, unitFit(b, 36, 1.15));
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.6);
         return {
-          pos: orbitPos(tg, (b.r * 1.7 + 8) * dm, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
+          pos: orbitPos(tg, dRake, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
           tgt: tg, fov: 36, roll: side * 0.02
         };
       };
     } else if (kind === 'crane') {
+      const dHigh = Math.max((b.r * 1.9 + 10) * dm * ZOOM_OUT, unitFit(b, 38, 1.2));
+      const dLow = Math.max((b.r * 1.5 + 8) * dm * ZOOM_OUT, unitFit(b, 38, 1.15));
       pose = t => {
         const u1 = prog(t);
         const e = specialSmooth(u1);
         const tg = mixTip(t, 0.5);
         return {
-          pos: orbitPos(tg, specialLerp((b.r * 1.9 + 10) * dm, (b.r * 1.5 + 8) * dm, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
+          pos: orbitPos(tg, specialLerp(dHigh, dLow, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
           tgt: tg, fov: 38, roll: 0
         };
       };
     } else if (kind === 'macro') {
+      // Gros plan sur la pointe, mais à une distance confortable : on garde le contexte autour du trait
       pose = t => {
         const u1 = prog(t);
         const tg = mixTip(t, 0.95);
         return {
-          pos: orbitPos(tg, (6.2 + b.r * 0.3) * dm * specialLerp(1.15, 0.95, u1), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
-          tgt: tg, fov: 32, roll: -side * 0.025 * Math.sin(u1 * 3)
+          pos: orbitPos(tg, Math.max((10 + b.r * 0.5) * dm * specialLerp(1.15, 0.95, u1), fitDist(34) * 0.35), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
+          tgt: tg, fov: 34, roll: -side * 0.025 * Math.sin(u1 * 3)
         };
       };
     } else {
+      const dTop = Math.max((b.r * 2.3 + 11) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
       pose = t => {
         const u1 = prog(t);
         const tg = [b.cx, b.cy, Z];
         return {
-          pos: orbitPos(tg, (b.r * 2.3 + 11) * dm, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
+          pos: orbitPos(tg, dTop, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
           tgt: tg, fov: 42, roll: 0
         };
       };
