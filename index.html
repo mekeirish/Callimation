@@ -1188,6 +1188,17 @@
   font-size: 13px;
   font-weight: 600;
 }
+.hd-save-btn {
+  display: block;
+  padding: 14px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #d4a017, #ff8c00);
+  color: #111;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+}
 .material-choices {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -5315,6 +5326,33 @@ function hdProgressOpen(onCancel) {
 
 const hdWait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// Fin d'export : un bouton à toucher lance le téléchargement (un téléchargement automatique tardif est bloqué sur téléphone)
+function hdOfferSave(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const box = document.createElement('div');
+  box.className = 'hd-progress';
+  const text = document.createElement('div');
+  text.className = 'hd-progress-text';
+  text.textContent = 'Vidéo prête : ' + (blob.size / 1048576).toFixed(1) + ' Mo';
+  const save = document.createElement('a');
+  save.className = 'hd-save-btn';
+  save.href = url;
+  save.download = name;
+  save.textContent = 'Télécharger la vidéo';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'hd-progress-cancel';
+  close.textContent = 'Fermer';
+  close.addEventListener('click', () => {
+    URL.revokeObjectURL(url);
+    box.remove();
+  });
+  box.appendChild(text);
+  box.appendChild(save);
+  box.appendChild(close);
+  document.body.appendChild(box);
+}
+
 // Son : calculé hors ligne puis encodé (AAC de préférence, Opus sinon) ; null si impossible
 async function hdEncodeAudio(buffer, isCancelled) {
   if (!window.AudioEncoder || !window.AudioData || !buffer) return null;
@@ -5507,7 +5545,7 @@ async function exportSignatureVideoHd(withSound) {
     ui.set('Assemblage du fichier…', 1);
     await hdWait(30);
     const blob = mp4Mux({ width: picked.w, height: picked.h, fps: fps, description: description, samples: samples }, audio);
-    downloadBlob(blob, 'signature-hd.mp4');
+    hdOfferSave(blob, 'signature-hd.mp4');
     showToast('Vidéo MP4 exportée (' + picked.w + ' × ' + picked.h + ', ' + fps + ' i/s' + (audio ? ', avec sons' : ', sans son') + ')');
   } catch (err) {
     showToast('Export MP4 impossible');
