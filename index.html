@@ -1596,6 +1596,10 @@
       <input type="color" id="hdBgColor" value="#000000">
     </label>
   </div>
+  <div class="hd-controls">
+    <button type="button" class="export-btn" id="hdAmbianceBtn">Ambiance</button>
+  </div>
+  <span class="options-hint" id="hdAmbianceInfo"></span>
   <div class="export-choices export-choices-video">
     <button type="button" class="export-btn" id="exportVideoHdSound">MP4 HD + sons</button>
     <button type="button" class="export-btn" id="exportVideoHdSilent">MP4 HD sans son</button>
@@ -4259,6 +4263,55 @@ function signatureRuntimeFactory() {
     grainTiles[key] = tile;
     return tile;
   }
+  // Texture « métal brossé » : dégradé de la matière + stries fines, peints une seule fois sur toute la surface.
+  // Les traits reprennent ensuite cette texture comme motif opaque : aucun recouvrement ne s'additionne,
+  // donc plus de bandes ni d'écailles aux jonctions, et aucune tuile qui se répète sur les grandes formes.
+  function makeTexture(mat, W, H, cell, area) {
+    var tex = document.createElement('canvas');
+    tex.width = W;
+    tex.height = H;
+    var t = tex.getContext('2d');
+
+    var g = t.createLinearGradient(area.x, area.y, area.x + area.w, area.y + area.h);
+    mat.body.forEach(function (col, i) { g.addColorStop(i / (mat.body.length - 1), col); });
+    t.fillStyle = g;
+    t.fillRect(0, 0, W, H);
+
+    // Les stries gardent la même densité et la même finesse quelle que soit la taille de la forme
+    var scale = cell / 90;
+    var count = Math.min(160000, Math.round(2200 * W * H / Math.pow(512 * scale, 2)));
+    var BUCKETS = 8;
+    var paths = [[], []];
+    for (var c = 0; c < 2; c++) {
+      for (var b = 0; b < BUCKETS; b++) paths[c].push(new Path2D());
+    }
+
+    var seed = 20240611;
+    var rand = function () {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (var i = 0; i < count; i++) {
+      var col = rand() > 0.5 ? 0 : 1;
+      var bucket = Math.floor(rand() * BUCKETS);
+      var x = rand() * W;
+      var y = rand() * H;
+      var len = (40 + rand() * 160) * scale;
+      paths[col][bucket].moveTo(x, y);
+      paths[col][bucket].lineTo(x + len, y + (rand() - 0.5) * 4 * scale);
+    }
+
+    t.lineWidth = Math.max(0.6, scale);
+    t.lineCap = 'butt';
+    for (var cc = 0; cc < 2; cc++) {
+      for (var bb = 0; bb < BUCKETS; bb++) {
+        var alpha = (0.04 + (bb + 0.5) / BUCKETS * 0.12) * 0.45;
+        t.strokeStyle = 'rgba(' + mat.grain[cc] + ', ' + alpha.toFixed(3) + ')';
+        t.stroke(paths[cc][bb]);
+      }
+    }
+    return tex;
+  }
 
   // Rotation d'un point (en unités de carreaux) autour du centre du dessin : même sens que la grille (horaire pour un angle positif)
   function rotatePoint(data, deg, c) {
@@ -4476,9 +4529,9 @@ function signatureRuntimeFactory() {
       styles = {};
       keyList.forEach(function (key) {
         var mat = mats[key];
-        var grain = ctx.createPattern(getGrainTile(mat), 'repeat');
-        if (grain && grain.setTransform) grain.setTransform(new DOMMatrix().scale(cell / 90));
-        styles[key] = { mat: mat, body: grad(mat.body), dark: grad(mat.dark), light: grad(mat.light), grain: grain };
+        // Le grain est déjà dans la texture : le corps du trait est un motif opaque, sans surcouche
+        var tex = makeTexture(mat, W, H, cell, { x: bx, y: by, w: bw, h: bh });
+        styles[key] = { mat: mat, body: ctx.createPattern(tex, 'no-repeat'), dark: grad(mat.dark), light: grad(mat.light), grain: null };
       });
       itemStyle = itemKeys.map(function (k) { return styles[k]; });
 
@@ -4504,9 +4557,6 @@ function signatureRuntimeFactory() {
     function paintLight(c, a, e, bw, st) { line(c, a, e, bw, st.light, -bw * 0.06); }
     function paintCore(c, a, e, bw, st) {
       line(c, a, e, bw * 0.84, st.body, 0);
-      c.globalAlpha = 0.35;
-      line(c, a, e, bw * 0.84, st.grain, 0);
-      c.globalAlpha = 1;
     }
 
     function draw(tt) {
@@ -5325,6 +5375,10 @@ function hdProgressOpen(onCancel) {
   box.style.zIndex = '2147483600';
   const text = document.createElement('div');
   text.className = 'hd-progress-text';
+  const info = document.createElement('div');
+  info.className = 'hd-progress-info';
+  info.style.opacity = '0.8';
+  info.style.fontSize = '12px';
   const bar = document.createElement('div');
   bar.className = 'hd-progress-bar';
   const fill = document.createElement('i');
@@ -5335,6 +5389,7 @@ function hdProgressOpen(onCancel) {
   cancel.textContent = 'Annuler';
   cancel.addEventListener('click', onCancel);
   box.appendChild(text);
+  box.appendChild(info);
   box.appendChild(bar);
   box.appendChild(cancel);
   document.body.appendChild(box);
@@ -5343,6 +5398,7 @@ function hdProgressOpen(onCancel) {
       text.textContent = label;
       fill.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
     },
+    info: line => { info.textContent = line; },
     close: () => box.remove()
   };
 }
@@ -5476,6 +5532,140 @@ function hdFitAudio(buffer, seconds, fadeStart) {
   return out;
 }
 
+// ----- Ambiance : son de fond du MP4 -----
+const HD_AMBIANCE_KEY = 'grille_hd_ambiance_v1';
+let hdAmbianceCache = null;
+
+function hdAmbianceRead() {
+  try {
+    const value = JSON.parse(localStorage.getItem(HD_AMBIANCE_KEY) || 'null');
+    return value && typeof value.url === 'string' ? value : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function hdAmbianceWrite(value) {
+  try {
+    if (value) localStorage.setItem(HD_AMBIANCE_KEY, JSON.stringify(value));
+    else localStorage.removeItem(HD_AMBIANCE_KEY);
+  } catch (err) {}
+}
+
+// Durée lisible : « 45 s », « 2 min 10 s »
+function hdDurationText(seconds) {
+  const s = Math.max(1, Math.round(seconds));
+  if (s < 60) return s + ' s';
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m + ' min' + (r ? ' ' + r + ' s' : '');
+}
+
+function hdAmbianceRefresh() {
+  const info = document.getElementById('hdAmbianceInfo');
+  const btn = document.getElementById('hdAmbianceBtn');
+  if (!info || !btn) return;
+  const amb = hdAmbianceRead();
+  info.textContent = amb
+    ? 'Ambiance : ' + amb.name + (amb.seconds ? ' · ' + hdDurationText(amb.seconds) : '') + ' (appui long : supprimer)'
+    : "Aucune ambiance : copiez le lien direct d'un son, puis touchez Ambiance.";
+  btn.classList.toggle('selected', !!amb);
+}
+
+// Télécharge puis décode le son (à 48 kHz, stéréo)
+async function hdAmbianceDecode(url) {
+  if (hdAmbianceCache && hdAmbianceCache.url === url) return hdAmbianceCache.buffer;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.arrayBuffer();
+  const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(data);
+  hdAmbianceCache = { url: url, buffer: buffer };
+  return buffer;
+}
+
+// Un toucher : le lien direct du son est lu dans le presse-papiers et devient l'ambiance
+async function hdAmbianceFromClipboard() {
+  let text = '';
+  try {
+    text = await navigator.clipboard.readText();
+  } catch (err) {
+    text = window.prompt("Collez ici le lien direct du son d'ambiance :") || '';
+  }
+  text = text.trim();
+  if (!/^https?:\/\/\S+$/i.test(text)) {
+    showToast('Le presse-papiers ne contient pas de lien direct (http…)');
+    return;
+  }
+  showToast('Vérification du son…');
+  try {
+    const buffer = await hdAmbianceDecode(text);
+    let name = text.split('?')[0].split('/').pop() || 'son';
+    try {
+      name = decodeURIComponent(name);
+    } catch (err) {}
+    hdAmbianceWrite({ url: text, name: name, seconds: buffer.duration });
+    hdAmbianceRefresh();
+    showToast('Ambiance appliquée : ' + name);
+  } catch (err) {
+    showToast("Son illisible : le lien n'est pas direct, ou le site refuse l'accès");
+  }
+}
+
+// Appui long : confirmation puis suppression
+function hdAmbianceAskDelete() {
+  const amb = hdAmbianceRead();
+  if (!amb) {
+    showToast("Aucun son d'ambiance enregistré");
+    return;
+  }
+  if (window.confirm("Supprimer le son d'ambiance « " + amb.name + ' » ?')) {
+    hdAmbianceWrite(null);
+    hdAmbianceCache = null;
+    hdAmbianceRefresh();
+    showToast("Son d'ambiance supprimé");
+  }
+}
+
+// Mélange l'ambiance au son calculé (ou la seule ambiance) : bouclée en fondu enchaîné si elle est plus courte que la vidéo
+function hdMixAmbiance(base, amb, seconds) {
+  const rate = 48000;
+  const length = Math.ceil(seconds * rate);
+  const out = new AudioBuffer({ numberOfChannels: 2, length: length, sampleRate: rate });
+
+  // Niveau : le pic de l'ambiance est ramené à 0,5 pour laisser les sons de l'animation audibles
+  let peak = 0;
+  for (let ch = 0; ch < amb.numberOfChannels; ch++) {
+    const data = amb.getChannelData(ch);
+    for (let i = 0; i < data.length; i += 7) peak = Math.max(peak, Math.abs(data[i]));
+  }
+  const gain = peak > 0 ? Math.min(3, 0.5 / peak) : 1;
+
+  const cross = Math.max(1, Math.min(Math.round(1.5 * rate), Math.floor(amb.length / 4)));
+  const period = Math.max(1, amb.length - cross);
+  const fadeIn = Math.round(1.2 * rate);
+
+  for (let ch = 0; ch < 2; ch++) {
+    const dst = out.getChannelData(ch);
+    const a = amb.getChannelData(Math.min(ch, amb.numberOfChannels - 1));
+    const src = base ? base.getChannelData(Math.min(ch, base.numberOfChannels - 1)) : null;
+    for (let i = 0; i < length; i++) {
+      const k = Math.floor(i / period);
+      const p = i - k * period;
+      let v;
+      if (k > 0 && p < cross && period + p < a.length) {
+        const w = p / cross;
+        v = a[p] * w + a[period + p] * (1 - w);
+      } else {
+        v = a[Math.min(p, a.length - 1)];
+      }
+      v *= gain * (i < fadeIn ? i / fadeIn : 1);
+      if (src && i < src.length) v += src[i];
+      dst[i] = Math.max(-1, Math.min(1, v));
+    }
+  }
+  return out;
+}
+
 // ----- Export : chaîne commune aux deux modes -----
 // job : { picked, contentFrames, drawContent(i, ctx), makeAudio (ou null), cleanup (ou null), label }
 async function hdRunExport(job) {
@@ -5498,16 +5688,27 @@ async function hdRunExport(job) {
     const fadeFrames = Math.round(HD_FADE_S * fps);
     const frames = job.contentFrames + holdFrames + fadeFrames;
 
-    // 1. Sons (calculés hors ligne)
+    // 1. Sons (calculés hors ligne) et ambiance
+    const ambiance = hdAmbianceRead();
     let audio = null;
-    if (job.makeAudio) {
+    if (job.makeAudio || ambiance) {
       ui.set('Préparation des sons…', 0);
       await hdWait(30);
       let buffer = null;
-      try {
-        buffer = await job.makeAudio(frames / fps);
-      } catch (err) {
-        buffer = null;
+      if (job.makeAudio) {
+        try {
+          buffer = await job.makeAudio(frames / fps);
+        } catch (err) {
+          buffer = null;
+        }
+      }
+      if (ambiance) {
+        ui.set("Chargement de l'ambiance…", 0);
+        try {
+          buffer = hdMixAmbiance(buffer, await hdAmbianceDecode(ambiance.url), frames / fps);
+        } catch (err) {
+          showToast("Ambiance introuvable : vidéo sans ambiance");
+        }
       }
       if (buffer) audio = await hdEncodeAudio(hdFitAudio(buffer, frames / fps, (job.contentFrames + holdFrames) / fps), isCancelled);
       if (!audio) showToast('Sons non pris en charge ici : vidéo sans son');
@@ -5543,8 +5744,15 @@ async function hdRunExport(job) {
     encoder.configure(picked.config);
 
     const started = Date.now();
+    const videoText = 'Vidéo de ' + hdDurationText(frames / fps) + ' · ' + frames + ' images';
+    ui.info(videoText + ' · estimation de la durée en cours…');
+    let warmAt = 0;
+    let perContent = null;
     for (let i = 0; i < frames; i++) {
       if (cancelled || failure) break;
+      // Les premières images chauffent l'encodeur : la mesure de vitesse commence à la troisième
+      if (i === 2) warmAt = Date.now();
+      if (i >= 10 && i < job.contentFrames) perContent = (Date.now() - warmAt) / (i - 2);
       if (i < job.contentFrames) {
         fctx.fillStyle = bg;
         fctx.fillRect(0, 0, picked.w, picked.h);
@@ -5567,9 +5775,15 @@ async function hdRunExport(job) {
       while (encoder.encodeQueueSize > 4 && !failure) await hdWait(4);
       if (i % 3 === 0) {
         const done = (i + 1) / frames;
-        const elapsed = (Date.now() - started) / 1000;
-        const left = done > 0.02 ? Math.round(elapsed / done - elapsed) : null;
-        ui.set('Image ' + (i + 1) + ' / ' + frames + ' · ' + job.label + (left !== null ? ' · reste ~' + left + ' s' : ''), done);
+        let left = null;
+        if (perContent !== null) {
+          // Les images immobiles (fin et fondu) coûtent beaucoup moins que les images calculées
+          const contentLeft = Math.max(0, job.contentFrames - (i + 1));
+          const staticLeft = frames - Math.max(i + 1, job.contentFrames);
+          left = (contentLeft * perContent + staticLeft * perContent * 0.4) / 1000;
+          ui.info(videoText + ' · durée estimée du calcul : environ ' + hdDurationText((Date.now() - started) / 1000 + left));
+        }
+        ui.set('Image ' + (i + 1) + ' / ' + frames + ' · ' + job.label + (left !== null ? ' · reste ~' + hdDurationText(left) : ''), done);
         await hdWait(0);
       }
     }
@@ -5598,7 +5812,7 @@ async function hdRunExport(job) {
     await hdWait(30);
     const blob = mp4Mux({ width: picked.w, height: picked.h, fps: fps, description: description, samples: samples }, audio);
     hdOfferSave(blob, job.fileName);
-    showToast('HD v5 · vidéo prête (' + picked.w + ' × ' + picked.h + ', ' + fps + ' i/s' + (audio ? ', avec sons' : ', sans son') + ')');
+    showToast('HD v6 · vidéo prête (' + picked.w + ' × ' + picked.h + ', ' + fps + ' i/s' + (audio ? ', avec sons' : ', sans son') + ')');
   } catch (err) {
     showToast('Export MP4 impossible : ' + (err && err.message ? err.message : err));
   } finally {
@@ -5785,6 +5999,31 @@ async function exportSpecialVideoHd(withSound) {
     cleanup: () => { renderer.dispose(); }
   });
 }
+
+// Bouton Ambiance : un toucher applique le lien du presse-papiers, un appui long propose la suppression
+const hdAmbianceBtn = document.getElementById('hdAmbianceBtn');
+let hdAmbianceTimer = null;
+let hdAmbianceLong = false;
+hdAmbianceBtn.addEventListener('pointerdown', () => {
+  hdAmbianceLong = false;
+  clearTimeout(hdAmbianceTimer);
+  hdAmbianceTimer = setTimeout(() => {
+    hdAmbianceLong = true;
+    hdAmbianceAskDelete();
+  }, 650);
+});
+['pointerup', 'pointerleave', 'pointercancel'].forEach(name => {
+  hdAmbianceBtn.addEventListener(name, () => clearTimeout(hdAmbianceTimer));
+});
+hdAmbianceBtn.addEventListener('contextmenu', e => e.preventDefault());
+hdAmbianceBtn.addEventListener('click', () => {
+  if (hdAmbianceLong) {
+    hdAmbianceLong = false;
+    return;
+  }
+  hdAmbianceFromClipboard();
+});
+hdAmbianceRefresh();
 
 document.getElementById('exportVideoHdSound').addEventListener('click', () => exportSignatureVideoHd(true));
 document.getElementById('exportVideoHdSilent').addEventListener('click', () => exportSignatureVideoHd(false));
@@ -6181,9 +6420,6 @@ const baseW = cell * 1.3 * thicknessFactor();
   const paintLight = (c, a, e, bw, st) => stroke(c, a, e, bw, st.light, -bw * 0.06);
   const paintCore = (c, a, e, bw, st) => {
     stroke(c, a, e, bw * 0.84, st.body, 0);
-    c.globalAlpha = 0.35;
-    stroke(c, a, e, bw * 0.84, st.grain, 0);
-    c.globalAlpha = 1;
   };
 
   // Carreaux terminés : dessinés une seule fois dans les couches de cache (une couche par effet)
@@ -6325,45 +6561,65 @@ function createGoldInk(s) {
     if (styles[key]) return styles[key];
     const mat = INK_MATERIALS[key] || INK_MATERIALS[defaultMaterial()];
 
-    // Grain de métal brossé : petite tuile de stries fines, teintée selon la matière
+    // Texture de métal brossé peinte une seule fois sur toute la surface, dans le repère des couches
+    const tf = s.bodyLayer.ctx.getTransform();
     const tile = document.createElement('canvas');
-    tile.width = 512;
-    tile.height = 512;
+    tile.width = s.bodyLayer.canvas.width;
+    tile.height = s.bodyLayer.canvas.height;
     const tctx = tile.getContext('2d');
     let seed = 20240611;
-    const rand = () => {
+    const grainRand = () => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
       return seed / 4294967296;
     };
 
-    tctx.lineWidth = 1;
-    for (let i = 0; i < 2200; i++) {
-      const isLight = rand() > 0.5;
-      const a = 0.04 + rand() * 0.12;
-      tctx.strokeStyle = isLight
-        ? 'rgba(' + mat.grain[0] + ', ' + a.toFixed(3) + ')'
-        : 'rgba(' + mat.grain[1] + ', ' + a.toFixed(3) + ')';
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const len = 40 + rand() * 160;
-      const slope = (rand() - 0.5) * 4;
-      tctx.beginPath();
-      tctx.moveTo(x, y);
-      tctx.lineTo(x + len, y + slope);
-      tctx.stroke();
+    // Fond : le dégradé de la matière ; les stries gardent la même finesse quelle que soit la taille de la forme
+    const grad = tctx.createLinearGradient(0, 0, tile.width, tile.height);
+    mat.body.forEach((color, i) => grad.addColorStop(i / (mat.body.length - 1), color));
+    tctx.fillStyle = grad;
+    tctx.fillRect(0, 0, tile.width, tile.height);
+
+    const scale = s.cell * tf.a / 90;
+    const BUCKETS = 8;
+    const paths = [[], []];
+    for (let c = 0; c < 2; c++) {
+      for (let b = 0; b < BUCKETS; b++) paths[c].push(new Path2D());
+    }
+    tctx.lineWidth = Math.max(0.6, scale);
+    tctx.lineCap = 'butt';
+    // Stries réparties sur toute la surface (aucune tuile qui se répète)
+    const count = Math.min(160000, Math.round(2200 * tile.width * tile.height / Math.pow(512 * scale, 2)));
+    for (let i = 0; i < count; i++) {
+      const light = grainRand() > 0.5 ? 0 : 1;
+      const bucket = Math.floor(grainRand() * BUCKETS);
+      const x = grainRand() * tile.width;
+      const y = grainRand() * tile.height;
+      const len = (40 + grainRand() * 160) * scale;
+      paths[light][bucket].moveTo(x, y);
+      paths[light][bucket].lineTo(x + len, y + (grainRand() - 0.5) * 4 * scale);
     }
 
-    const grain = s.ctx.createPattern(tile, 'repeat');
+    // Les stries sont peintes sur le fond, puis la texture devient un motif opaque :
+    // les recouvrements des carreaux ne s'additionnent plus (plus d'écailles aux jonctions)
+    for (let c = 0; c < 2; c++) {
+      for (let b = 0; b < BUCKETS; b++) {
+        const alpha = (0.04 + (b + 0.5) / BUCKETS * 0.12) * 0.45;
+        tctx.strokeStyle = 'rgba(' + mat.grain[c] + ', ' + alpha.toFixed(3) + ')';
+        tctx.stroke(paths[c][b]);
+      }
+    }
+    const grain = s.ctx.createPattern(tile, 'no-repeat');
+    // Motif aligné pixel à pixel sur les couches (même repère)
     if (grain && grain.setTransform) {
-      grain.setTransform(new DOMMatrix().scale(s.cell / 90));
+      grain.setTransform(tf.inverse());
     }
 
     styles[key] = {
       mat: mat,
-      body: makeGradient(mat.body),
+      body: grain,
       dark: makeGradient(mat.dark),
       light: makeGradient(mat.light),
-      grain: grain
+      grain: null
     };
     return styles[key];
   };
@@ -6397,6 +6653,53 @@ function createGoldInk(s) {
     light2: makeLayer(),
     layer: makeLayer()
   };
+}
+// Texture « métal brossé » : dégradé de la matière + stries fines (aucune tuile qui se répète), dans un canvas de la taille des couches
+function inkMakeTexture(mat, W, H, cellDev) {
+  const tex = document.createElement('canvas');
+  tex.width = W;
+  tex.height = H;
+  const t = tex.getContext('2d');
+
+  const g = t.createLinearGradient(0, 0, W, H);
+  mat.body.forEach((col, i) => g.addColorStop(i / (mat.body.length - 1), col));
+  t.fillStyle = g;
+  t.fillRect(0, 0, W, H);
+
+  // Les stries gardent la même densité et la même finesse quelle que soit la taille de la forme
+  const scale = cellDev / 90;
+  const count = Math.min(160000, Math.round(2200 * W * H / Math.pow(512 * scale, 2)));
+  const BUCKETS = 8;
+  const paths = [[], []];
+  for (let c = 0; c < 2; c++) {
+    for (let b = 0; b < BUCKETS; b++) paths[c].push(new Path2D());
+  }
+
+  let seed = 20240611;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < count; i++) {
+    const col = rand() > 0.5 ? 0 : 1;
+    const bucket = Math.floor(rand() * BUCKETS);
+    const x = rand() * W;
+    const y = rand() * H;
+    const len = (40 + rand() * 160) * scale;
+    paths[col][bucket].moveTo(x, y);
+    paths[col][bucket].lineTo(x + len, y + (rand() - 0.5) * 4 * scale);
+  }
+
+  t.lineWidth = Math.max(0.6, scale);
+  t.lineCap = 'butt';
+  for (let c = 0; c < 2; c++) {
+    for (let b = 0; b < BUCKETS; b++) {
+      const alpha = (0.04 + (b + 0.5) / BUCKETS * 0.12) * 0.45;
+      t.strokeStyle = 'rgba(' + mat.grain[c] + ', ' + alpha.toFixed(3) + ')';
+      t.stroke(paths[c][b]);
+    }
+  }
+  return tex;
 }
 function startInk(sequence, stepDelay) {
   stopInk();
