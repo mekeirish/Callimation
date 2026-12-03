@@ -125,14 +125,14 @@
   width: 100%;
   height: 100%;
   background-color: #26262b;
-  border-radius: 2px;
+  border-radius: 1px;
   cursor: pointer;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  font-size: 6px;
+  font-size: 3px;
   font-weight: 700;
   line-height: 1;
   transition: background-color 0.14s ease, opacity 0.12s ease, border-radius 0.14s ease;
@@ -147,6 +147,12 @@
       background-color: #10b981;
       color: #06281e;
     }
+    /* Couleur du Début selon son ordre de lecture (l'ordre 1 reste vert) */
+    .cell.start.ord-1 { background-color: #f59e0b; color: #2b1a00; }
+    .cell.start.ord-2 { background-color: #38bdf8; color: #06202e; }
+    .cell.start.ord-3 { background-color: #f472b6; color: #3a0a21; }
+    .cell.start.ord-4 { background-color: #a78bfa; color: #1d1040; }
+    .cell.start.ord-5 { background-color: #f87171; color: #3a0b0b; }
 
     .cell.normal.auto-end {
       box-shadow: inset 0 0 0 2px #ef4444;
@@ -213,15 +219,205 @@
     /* Boîte à outils */
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 6px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 5px;
       width: 100%;
       max-width: 420px;
       background-color: #1a1a1e;
-      padding: 8px;
+      padding: 6px;
       border-radius: 16px;
       border: 1px solid #2a2a30;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    }
+    /* Six outils sur une ligne, puis le bouton Rendu sur toute la largeur */
+    .toolbar .tool-btn {
+      font-size: 9.5px;
+      letter-spacing: 0;
+      gap: 5px;
+      padding: 8px 1px;
+    }
+    .toolbar .tool-btn.render-btn {
+      grid-column: 1 / -1;
+      flex-direction: row;
+      min-height: 46px;
+      gap: 8px;
+      font-size: 13px;
+      padding: 8px 12px;
+    }
+    /* Barre du haut : projet */
+    .project-bar {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: relative;
+      z-index: 20;
+    }
+    .topbar-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .project-title-btn {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background-color: #1a1a1e;
+      border: 1px solid #2a2a30;
+      border-radius: 12px;
+      color: #f4f4f5;
+      padding: 0 12px;
+      font-size: 15px;
+      font-weight: 700;
+      text-align: left;
+      cursor: pointer;
+    }
+    .project-title-label {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .project-title-btn svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      fill: none;
+      stroke: #a1a1aa;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      transition: transform 0.15s ease;
+    }
+    .project-title-btn[aria-expanded="true"] {
+      border-color: #10b981;
+    }
+    .project-title-btn[aria-expanded="true"] svg {
+      transform: rotate(180deg);
+    }
+    .top-icon {
+      width: 44px;
+      height: 44px;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      background-color: #26262b;
+      border: 1px solid #3f3f46;
+      border-radius: 12px;
+      color: #f4f4f5;
+      cursor: pointer;
+    }
+    .top-icon svg {
+      width: 20px;
+      height: 20px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .top-icon.on {
+      border-color: #10b981;
+      color: #6ee7b7;
+    }
+    .top-icon:active {
+      transform: scale(0.95);
+    }
+    .top-panel {
+      position: absolute;
+      top: 52px;
+      left: 0;
+      right: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background-color: #1a1a1e;
+      border: 1px solid #2a2a30;
+      border-radius: 14px;
+      padding: 10px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+    }
+    .top-panel[hidden] {
+      display: none;
+    }
+    .top-panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 600;
+      color: #a1a1aa;
+      padding: 0 2px;
+    }
+    .top-panel .project-list {
+      max-height: 38vh;
+    }
+    .top-tools {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .top-tools .proj-btn {
+      min-height: 46px;
+      padding: 0;
+    }
+    .top-tools .proj-btn svg {
+      width: 20px;
+      height: 20px;
+    }
+    .top-tools .proj-btn span {
+      display: none;
+    }
+    /* Annuler - Rotation - Refaire, puis le zoom, sur une seule ligne au-dessus de la grille */
+    .action-bar {
+      width: 100%;
+      max-width: 420px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .act-btn {
+      flex: 1;
+      min-width: 0;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 4px;
+      background-color: #26262b;
+      border: 1px solid #3f3f46;
+      border-radius: 10px;
+      color: #f4f4f5;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .act-btn svg {
+      width: 20px;
+      height: 20px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .act-btn:active {
+      transform: scale(0.96);
+    }
+    .act-btn:disabled {
+      opacity: 0.35;
+    }
+    .act-reset {
+      flex: 1.5;
+    }
+    .act-sep {
+      flex: 0 0 8px;
     }
 
     .tool-btn {
@@ -1342,17 +1538,57 @@
       </filter>
     </defs>
   </svg>
+<div class="project-bar" id="projectBar">
+  <div class="topbar-row">
+    <button type="button" class="project-title-btn" id="projectTitleBtn" aria-haspopup="true" aria-expanded="false" title="Choisir un projet">
+      <span class="project-title-label" id="projectTitleLabel">Projet</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </button>
+    <button type="button" class="top-icon" id="exportJsonBtn" aria-label="Exporter le projet" title="Exporter le projet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg></button>
+    <button type="button" class="top-icon" id="newProjectBtn" aria-label="Nouveau projet" title="Nouveau projet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button type="button" class="top-icon" id="projectMenuBtn" aria-haspopup="true" aria-label="Autres actions du projet" title="Autres actions du projet"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+  </div>
+  <div class="top-panel" id="projectPicker" hidden>
+    <div class="top-panel-head">
+      <span>Mes projets</span>
+      <span id="saveStatus">Enregistré</span>
+    </div>
+    <input type="text" id="projectName" class="project-name" placeholder="Nom du projet" maxlength="40" autocomplete="off">
+    <div class="project-list" id="projectList"></div>
+  </div>
+  <div class="top-panel" id="projectMenu" hidden>
+    <div class="top-tools">
+      <button type="button" class="proj-btn proj-btn-icon" id="dupProjectBtn" aria-label="Dupliquer le projet" title="Dupliquer le projet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg><span>Dupliquer</span></button>
+      <button type="button" class="proj-btn proj-btn-icon proj-btn-copy" id="copyJsonBtn" aria-label="Copier le projet" title="Copier le projet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Copier</span></button>
+      <button type="button" class="proj-btn proj-btn-icon proj-btn-paste" id="pasteJsonBtn" aria-label="Coller un projet" title="Coller un projet"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 13l2 2 4-4"/></svg><span>Coller</span></button>
+      <button type="button" class="proj-btn proj-btn-icon" id="exportAllJsonBtn" aria-label="Tout exporter" title="Tout exporter"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Tout exporter</span></button>
+      <button type="button" class="proj-btn proj-btn-icon" id="importJsonBtn" aria-label="Importer" title="Importer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V5m0 0L8 9m4-4l4 4M5 19h14"/></svg><span>Importer</span></button>
+      <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
+    </div>
+    <div class="paste-panel" id="pastePanel" hidden>
+      <textarea id="pasteArea" rows="4" placeholder="Colle ici le JSON copié" spellcheck="false" autocomplete="off"></textarea>
+      <div class="project-row">
+        <button type="button" class="proj-btn" id="pasteCancelBtn">Annuler</button>
+        <button type="button" class="proj-btn proj-btn-paste" id="pasteOkBtn">Importer le texte</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="action-bar" id="actionBar">
+  <button type="button" class="act-btn" id="undoBtn" disabled aria-label="Annuler" title="Annuler"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+  <button type="button" class="act-btn" id="rotateBtn" aria-label="Rotation" title="Rotation"><svg  viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+      <polyline points="3 3 3 8 8 8"></polyline>
+    </svg></button>
+  <button type="button" class="act-btn" id="redoBtn" disabled aria-label="Refaire" title="Refaire"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+  <span class="act-sep" aria-hidden="true"></span>
+  <button type="button" class="act-btn zoom-btn" id="zoomOutBtn" aria-label="Zoom arrière" title="Zoom arrière">−</button>
+  <button type="button" class="act-btn zoom-btn act-reset" id="zoomResetBtn" aria-label="Zoom 100 %" title="Zoom 100 %">100%</button>
+  <button type="button" class="act-btn zoom-btn" id="zoomInBtn" aria-label="Zoom avant" title="Zoom avant">+</button>
+</div>
 
 <div class="grid-viewport" id="gridViewport">
   <div class="grid" id="grid"></div>
-</div>
-<div class="zoom-bar">
-  <span>Pincez pour zoomer</span>
-  <div style="display: flex; gap: 8px;">
-    <button class="zoom-btn" id="zoomOutBtn">−</button>
-    <button class="zoom-btn" id="zoomResetBtn">100%</button>
-    <button class="zoom-btn" id="zoomInBtn">+</button>
-  </div>
 </div>
 
   <div class="toolbar" id="toolbar">
@@ -1398,23 +1634,14 @@
   </div>
   <span>Spécial</span>
 </button>
-<button class="tool-btn" id="rotateBtn">
-  <div class="play-icon">
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-      <polyline points="3 3 3 8 8 8"></polyline>
-    </svg>
-  </div>
-  <span>Rotation</span>
-</button>
-<button class="tool-btn" id="optionsBtn" aria-label="Options">
+<button class="tool-btn render-btn" id="optionsBtn" aria-label="Rendu">
   <div class="options-icon">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="3"></circle>
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
     </svg>
   </div>
-  <span>Options</span>
+  <span>Rendu</span>
 </button>
   </div>
 <div class="move-bar" id="moveBar" hidden>
@@ -1449,10 +1676,6 @@
   </div>
   <span class="move-hint">Appui long sur un élément sélectionné, puis glissez pour déplacer toute la sélection.</span>
 </div>
-<div class="history-bar">
-  <button class="proj-btn" id="undoBtn" disabled>↶ Annuler</button>
-  <button class="proj-btn" id="redoBtn" disabled>Refaire ↷</button>
-</div>
 
   <div class="timeline-box">
     <div class="timeline-header">
@@ -1464,41 +1687,10 @@
     </div>
 <button class="proj-btn proj-btn-add" id="addOrderBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Nouvel ordre de lecture</span></button>
   </div>
-<div class="projects-box">
-  <div class="projects-header">
-    <span>Projets</span>
-    <span id="saveStatus">Enregistré</span>
-  </div>
-  <div class="project-row">
-    <input type="text" id="projectName" class="project-name" placeholder="Nom du projet" maxlength="40" autocomplete="off">
-  </div>
-  <div class="project-row">
-    <button class="proj-btn" id="newProjectBtn">+ Nouveau</button>
-    <button class="proj-btn" id="dupProjectBtn">Dupliquer</button>
-  </div>
-<div class="project-row">
-  <button class="proj-btn proj-btn-icon" id="exportJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Exporter</span></button>
-  <button class="proj-btn proj-btn-icon proj-btn-copy" id="copyJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Copier</span></button>
-  <button class="proj-btn proj-btn-icon proj-btn-paste" id="pasteJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 13l2 2 4-4"/></svg><span>Coller</span></button>
-</div>
-<div class="project-row">
-  <button class="proj-btn proj-btn-icon" id="exportAllJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10m0 0l-4-4m4 4l4-4M5 19h14"/></svg><span>Tout exporter</span></button>
-  <button class="proj-btn proj-btn-icon" id="importJsonBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V5m0 0L8 9m4-4l4 4M5 19h14"/></svg><span>Importer</span></button>
-  <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
-</div>
-<div class="paste-panel" id="pastePanel" hidden>
-  <textarea id="pasteArea" rows="4" placeholder="Colle ici le JSON copié" spellcheck="false" autocomplete="off"></textarea>
-  <div class="project-row">
-    <button type="button" class="proj-btn" id="pasteCancelBtn">Annuler</button>
-    <button type="button" class="proj-btn proj-btn-paste" id="pasteOkBtn">Importer le texte</button>
-  </div>
-</div>
-  <div class="project-list" id="projectList"></div>
-</div>
 <div class="options-overlay" id="optionsOverlay" hidden>
   <div class="options-sheet" role="dialog" aria-modal="true" aria-labelledby="optionsTitle">
     <div class="options-header">
-      <span id="optionsTitle">Options</span>
+      <span id="optionsTitle">Rendu</span>
       <button class="options-close" id="optionsClose" aria-label="Fermer">✕</button>
     </div>
     <div class="options-section">
@@ -1597,6 +1789,18 @@
     </label>
   </div>
   <div class="hd-controls">
+    <select id="hdNormalRatio" class="hd-select" aria-label="Format de la vidéo d'animation">
+      <option value="auto" selected>Format : suit la forme (auto)</option>
+      <option value="11">Carré 1:1</option>
+      <option value="45">Portrait 4:5</option>
+      <option value="916">Portrait 9:16</option>
+      <option value="34">Portrait 3:4</option>
+      <option value="169">Paysage 16:9</option>
+      <option value="43">Paysage 4:3</option>
+      <option value="screen">Écran du téléphone</option>
+    </select>
+  </div>
+  <div class="hd-controls">
     <button type="button" class="export-btn" id="hdAmbianceBtn">Ambiance</button>
   </div>
   <span class="options-hint" id="hdAmbianceInfo"></span>
@@ -1652,7 +1856,7 @@
     const groupCount = document.getElementById('groupCount');
     const toastEl = document.getElementById('toast');
 
-    const cols = 40;
+    const cols = 80;
     const rows = cols;
     const totalCells = cols * rows;
     const cells = [];
@@ -1684,7 +1888,7 @@ const zoomOutBtn = document.getElementById('zoomOutBtn');
 const zoomResetBtn = document.getElementById('zoomResetBtn');
 
 const ZOOM_MIN = 1;
-const ZOOM_MAX = 8;
+const ZOOM_MAX = 16;
 const viewPointers = new Map();
 const view = {
   scale: 1,
@@ -2877,6 +3081,7 @@ if (navigator.vibrate) navigator.vibrate(10);
       return ordered;
     }
 // Ordre de lecture global : chaque début (dans l'ordre de la frise) lit tout ce qui est collé à lui.
+// Chaque élément porte sa voie (lane) = son ordre de lecture : les voies se jouent en parallèle (voir buildInkPlan).
 // Tous les carreaux normaux sont identiques, quel que soit le groupe qui les a enregistrés.
 function getReadingSequence() {
   const normalOwner = new Map();
@@ -2893,10 +3098,10 @@ function getReadingSequence() {
   // Voisins directs d'abord (haut, gauche, droite, bas), puis les diagonales
   const offsets = [[-1, 0], [0, -1], [0, 1], [1, 0], [-1, -1], [-1, 1], [1, -1], [1, 1]];
 
-  const walk = (root, groupId) => {
+  const walk = (root, groupId, lane) => {
     const queue = [root];
     seen.add(root);
-    sequence.push({ groupId: groupId, cellIndex: root });
+    sequence.push({ groupId: groupId, cellIndex: root, lane: lane });
     for (let head = 0; head < queue.length; head++) {
       const c = getCoords(queue[head]);
       offsets.forEach(o => {
@@ -2906,7 +3111,7 @@ function getReadingSequence() {
         const n = r * cols + col;
         if (!normalOwner.has(n) || seen.has(n)) return;
         seen.add(n);
-        sequence.push({ groupId: groupId, cellIndex: n });
+        sequence.push({ groupId: groupId, cellIndex: n, lane: lane });
         queue.push(n);
       });
     }
@@ -2919,11 +3124,11 @@ function getReadingSequence() {
     if (group.free) {
       freeReadingOrder(group).forEach(i => {
         seen.add(i);
-        sequence.push({ groupId: group.id, cellIndex: i });
+        sequence.push({ groupId: group.id, cellIndex: i, lane: orderPosition(group.ord) });
       });
       return;
     }
-    walk(group.startIndex, group.id);
+    walk(group.startIndex, group.id, orderPosition(group.ord));
   });
 
   // Carreaux collés à aucun début : lus à la fin, composante par composante (haut vers bas)
@@ -2934,7 +3139,7 @@ function getReadingSequence() {
       if (best === -1 || i < best) best = i;
     });
     if (best === -1) break;
-    walk(best, normalOwner.get(best));
+    walk(best, normalOwner.get(best), -1);
   }
 
   return sequence;
@@ -3155,7 +3360,10 @@ paintMoveSelection();
         const isCurrentGroup = group.id === activeGroupId;
         const startCell = cells[group.startIndex];
         startCell.classList.add('start');
-        startCell.textContent = orderIdx + 1;
+        // Chaque ordre recommence à 1 et a sa couleur
+        const orderLook = Math.max(0, orderPosition(group.ord)) % ORDER_COLORS.length;
+        if (orderLook > 0) startCell.classList.add('ord-' + orderLook);
+        startCell.textContent = orderNumber(group);
         if (!isCurrentGroup && groups.length > 1) {
           startCell.classList.add('dimmed');
         }
@@ -3217,7 +3425,8 @@ drawGroupShape(miniGrid, miniShape, group.free ? new Set(miniShape) : shapeData.
 
         const badge = document.createElement('span');
         badge.className = 'order-badge';
-        badge.textContent = `#${index + 1}`;
+        badge.textContent = `#${orderNumber(group)}`;
+        badge.style.color = orderColor(group.ord);
 
         const rightBtn = document.createElement('button');
         rightBtn.className = 'order-btn';
@@ -3295,6 +3504,16 @@ function orderPosition(id) {
 function groupsOfOrder(id) {
   return groups.filter(g => g.ord === id);
 }
+// Couleur d'un ordre de lecture (la même sur la grille, la frise et les titres)
+const ORDER_COLORS = ['#10b981', '#f59e0b', '#38bdf8', '#f472b6', '#a78bfa', '#f87171'];
+function orderColor(id) {
+  return ORDER_COLORS[Math.max(0, orderPosition(id)) % ORDER_COLORS.length];
+}
+
+// Numéro d'un Début dans son propre ordre (chaque ordre recommence à 1)
+function orderNumber(group) {
+  return groupsOfOrder(group.ord).filter(g => !g.loose).indexOf(group) + 1;
+}
 
 // Remet tout en règle : ordres valides, chaque Début rattaché à un ordre, liste triée par ordre
 function normalizeOrders() {
@@ -3369,16 +3588,17 @@ function moveGroup(index, dir) {
   if (navigator.vibrate) navigator.vibrate(10);
 }
 
-// Texte « Débuts 18–20 » d'un ordre, d'après la numérotation continue
+// Texte « Débuts 1–3 » d'un ordre : chaque ordre recommence à 1
 function orderRangeText(id) {
   let before = 0;
+  // (Plus utilisé pour l'affichage : la numérotation recommence à 1 dans chaque ordre)
   for (let i = 0; i < readingOrders.length && readingOrders[i].id !== id; i++) {
     before += groupsOfOrder(readingOrders[i].id).length;
   }
   const count = groupsOfOrder(id).length;
-  if (count === 0) return 'vide · prochain Début n° ' + (before + 1);
-  if (count === 1) return 'Début n° ' + (before + 1);
-  return 'Débuts ' + (before + 1) + '–' + (before + count);
+  if (count === 0) return 'vide · prochain Début n° 1';
+  if (count === 1) return 'Début n° 1';
+  return 'Débuts 1–' + count;
 }
 
 // Monte (-1) ou descend (+1) un ordre : tous ses Débuts suivent et la numérotation se met à jour
@@ -3413,7 +3633,7 @@ function selectOrder(id) {
     if (!list.some(g => g.id === activeGroupId)) activeGroupId = list[list.length - 1].id;
   } else {
     setTool('start');
-    showToast('Placez le Début n° ' + (realGroups().length + 1) + ' de cet ordre');
+    showToast('Placez le Début n° 1 de cet ordre');
   }
   updateAll();
   if (navigator.vibrate) navigator.vibrate(10);
@@ -3432,7 +3652,7 @@ function addReadingOrder() {
   activeOrderId = order.id;
   setTool('start');
   updateAll();
-  showToast('Ordre ' + readingOrders.length + ' créé : placez le Début n° ' + (realGroups().length + 1));
+  showToast('Ordre ' + readingOrders.length + ' créé : placez son Début n° 1');
   if (navigator.vibrate) navigator.vibrate(15);
 }
 
@@ -3454,6 +3674,7 @@ function buildOrderSections() {
       title.className = 'order-title';
       const name = document.createElement('strong');
       name.textContent = 'Ordre ' + (pos + 1);
+      name.style.color = orderColor(order.id);
       const range = document.createElement('span');
       range.textContent = orderRangeText(order.id);
       title.appendChild(name);
@@ -3489,7 +3710,7 @@ function buildOrderSections() {
     if (count === 0) {
       const empty = document.createElement('div');
       empty.className = 'timeline-empty';
-      empty.textContent = 'Touchez la grille pour placer le Début n° ' + (realGroups().length + 1);
+      empty.textContent = 'Touchez la grille pour placer le Début n° 1';
       row.appendChild(empty);
     }
     section.appendChild(row);
@@ -4511,7 +4732,7 @@ function signatureRuntimeFactory() {
     // Le dessin tourné est ajusté et centré dans le canvas (marge de 3 %)
     function layout() {
       var W = canvas.width, H = canvas.height;
-      var m = Math.min(W, H) * 0.03;
+      var m = Math.min(W, H) * (data.pm || 0.03);
       var span = 1.3 * (data.k || 1) * (data.mk || 1);
       cell = Math.min((W - 2 * m) / (box.w + span), (H - 2 * m) / (box.h + span));
       ox = (W - box.w * cell) / 2;
@@ -5844,6 +6065,21 @@ async function hdRunExport(job) {
 }
 
 // ----- Export : animation normale -----
+// Taille de la vidéo d'animation : forme de la structure (auto), écran ou format choisi.
+// Avec un format choisi, la structure est centrée dans l'image avec une belle marge tout autour.
+function hdNormalSizer(data, runtime) {
+  const mode = document.getElementById('hdNormalRatio').value;
+  const ratios = { '11': 1, '45': 4 / 5, '916': 9 / 16, '169': 16 / 9, '34': 3 / 4, '43': 4 / 3 };
+  let ratio = 0;
+  if (mode === 'screen') ratio = window.innerWidth / Math.max(1, window.innerHeight);
+  else if (ratios[mode]) ratio = ratios[mode];
+  if (!ratio) return side => runtime.size(data, side);
+  data.pm = 0.07;
+  return side => ratio >= 1
+    ? { w: side, h: Math.round(side / ratio) }
+    : { w: Math.round(side * ratio), h: side };
+}
+
 async function exportSignatureVideoHd(withSound) {
   if (videoExporting) return;
   if (!window.VideoEncoder || !window.VideoFrame) {
@@ -5861,7 +6097,7 @@ async function exportSignatureVideoHd(withSound) {
   const runtime = signatureRuntimeFactory();
   runtime.materials = INK_MATERIALS;
 
-  const picked = await hdPickConfig(side => runtime.size(data, side), hdLadder(document.getElementById('hdQuality').value, false));
+  const picked = await hdPickConfig(hdNormalSizer(data, runtime), hdLadder(document.getElementById('hdQuality').value, false));
   if (!picked) {
     showToast('Cet appareil ne sait pas encoder de vidéo MP4 (H.264)');
     return;
@@ -6248,7 +6484,8 @@ customTexInput.addEventListener('change', () => {
   };
   img.src = url;
 });
-function buildInkPlan(sequence, stepDelay) {
+// sequential = true : tous les ordres l'un après l'autre (mode Spécial) ; sinon les ordres démarrent ensemble
+function buildInkPlan(sequence, stepDelay, sequential) {
   const items = [];
   const placed = new Map();
   const filled = new Set(sequence.map(entry => entry.cellIndex));
@@ -6266,10 +6503,19 @@ function buildInkPlan(sequence, stepDelay) {
   const BURST_RATIO = 0.5;
   const BURST_MIN = 0.1;
 
-  let clock = 0;
-  let rootPending = false;
-  let burstIndex = 0;
-  let lastGroupId = null;
+  // Chaque ordre de lecture est une voie : toutes démarrent ensemble à l'instant 0.
+  // Les carreaux sans Début (voie -1) sont lus après toutes les autres voies.
+  const lanes = [];
+  const laneByKey = new Map();
+  sequence.forEach(entry => {
+    const key = (sequential || entry.lane === undefined) ? 0 : entry.lane;
+    if (!laneByKey.has(key)) {
+      const lane = { key: key, entries: [], pos: 0, clock: 0, rootPending: false, burstIndex: 0, lastGroupId: null, after: key === -1 };
+      laneByKey.set(key, lane);
+      lanes.push(lane);
+    }
+    laneByKey.get(key).entries.push(entry);
+  });
 
   // Voisins déjà dessinés, toutes formes confondues : chaque contact est relié (aucune coupure)
   const linksFor = (idx) => {
@@ -6302,14 +6548,38 @@ function buildInkPlan(sequence, stepDelay) {
     return list;
   };
 
-  sequence.forEach(entry => {
+  // Voie suivante : celle dont le prochain carreau arrive le plus tôt (ordre chronologique strict)
+  const nextLane = () => {
+    let best = null;
+    let bestTime = Infinity;
+    lanes.forEach(lane => {
+      if (lane.after || lane.pos >= lane.entries.length) return;
+      const entry = lane.entries[lane.pos];
+      const pause = lane.lastGroupId !== null && entry.groupId !== lane.lastGroupId ? GROUP_PAUSE : 0;
+      if (lane.clock + pause < bestTime) {
+        bestTime = lane.clock + pause;
+        best = lane;
+      }
+    });
+    if (best) return best;
+    const tail = lanes.find(lane => lane.after && lane.pos < lane.entries.length);
+    if (!tail) return null;
+    // Carreaux sans Début : après la fin des autres voies
+    const others = lanes.filter(lane => !lane.after);
+    tail.clock = others.length ? others.reduce((m, lane) => Math.max(m, lane.clock), 0) + GROUP_PAUSE : 0;
+    tail.after = false;
+    return tail;
+  };
+
+  for (let lane = nextLane(); lane; lane = nextLane()) {
+    const entry = lane.entries[lane.pos++];
     // Pause entre la fin d'une forme et le début de la suivante : casse la monotonie
-    if (lastGroupId !== null && entry.groupId !== lastGroupId) {
-      clock += GROUP_PAUSE;
-      rootPending = false;
-      burstIndex = 0;
+    if (lane.lastGroupId !== null && entry.groupId !== lane.lastGroupId) {
+      lane.clock += GROUP_PAUSE;
+      lane.rootPending = false;
+      lane.burstIndex = 0;
     }
-    lastGroupId = entry.groupId;
+    lane.lastGroupId = entry.groupId;
 
     const links = linksFor(entry.cellIndex);
     const isRoot = links.length === 0;
@@ -6318,36 +6588,39 @@ function buildInkPlan(sequence, stepDelay) {
     let burstFactor = 1;
 
     if (isRoot) {
-      if (rootPending) {
+      if (lane.rootPending) {
         // Point qui en suit un autre : l'écart se resserre à chaque point (effet rafale)
-        burstIndex++;
-        burstFactor = Math.max(BURST_MIN, Math.pow(BURST_RATIO, burstIndex));
-        clock += dotDelay * burstFactor;
+        lane.burstIndex++;
+        burstFactor = Math.max(BURST_MIN, Math.pow(BURST_RATIO, lane.burstIndex));
+        lane.clock += dotDelay * burstFactor;
       } else {
-        burstIndex = 0;
+        lane.burstIndex = 0;
       }
-      rootPending = true;
+      lane.rootPending = true;
     } else {
-      rootPending = false;
-      burstIndex = 0;
+      lane.rootPending = false;
+      lane.burstIndex = 0;
     }
 
     // Le point de départ et son premier trait partent ensemble : pas de point isolé
     items.push({
       groupId: entry.groupId,
+      lane: lane.key,
       from: isRoot ? entry.cellIndex : links[0],
       froms: isRoot ? [entry.cellIndex] : links,
       to: entry.cellIndex,
       isStart: isRoot,
-      t: clock,
+      t: lane.clock,
       dur: isRoot ? dotDur * Math.max(0.35, burstFactor) : strokeDur,
       seed: items.length + 1,
       k: freeScaleOf(entry.groupId)
     });
     placed.set(entry.cellIndex, entry.groupId);
 
-    if (!isRoot) clock += strokeDelay;
-  });
+    if (!isRoot) lane.clock += strokeDelay;
+  }
+  // Les rafales peuvent décaler un carreau de quelques ms : on remet les carreaux dans l'ordre du temps
+  items.sort((a, b) => a.t - b.t);
 
   let end = 0;
   items.forEach(it => {
@@ -6403,13 +6676,14 @@ function drawInk(now) {
     // Un son par carreau atteint (on ignore ceux dépassés de plus de 250 ms après un à-coup)
     for (let i = s.lastIdx + 1; i <= idx; i++) {
       if (tt - items[i].t < 250) inkSoundForItem(s, items[i]);
+      // La frise suit le premier ordre de lecture (les autres jouent en même temps)
+      if ((items[i].lane || 0) <= 0 && s.lastGroup !== items[i].groupId) {
+        s.lastGroup = items[i].groupId;
+        renderTimeline(s.lastGroup);
+      }
     }
     s.lastIdx = idx;
     if (navigator.vibrate) navigator.vibrate(6);
-    if (s.lastGroup !== items[idx].groupId) {
-      s.lastGroup = items[idx].groupId;
-      renderTimeline(s.lastGroup);
-    }
   }
 
 // Le centre dépasse un carreau : deux carreaux voisins ne laissent jamais de fente
@@ -7150,6 +7424,17 @@ function remapGroups(list, oldCols) {
   return list.map(g => {
     if (!g) return g;
     const normals = Array.isArray(g.normalIndices) ? g.normalIndices : [];
+    // Un objet libre est décalé de la même façon que les carreaux (ses positions sont en colonnes / rangées)
+    if (g.free && Array.isArray(g.free.pts)) {
+      const f = g.free;
+      return Object.assign({}, g, {
+        free: Object.assign({}, f, {
+          pts: f.pts.map(p => [p[0] + offset, p[1] + offset]),
+          cx: f.cx + offset,
+          cy: f.cy + offset
+        })
+      });
+    }
 return {
   id: g.id,
   startIndex: g.loose ? null : convert(g.startIndex),
@@ -7300,7 +7585,42 @@ function redo() {
 function syncProjectName() {
   const project = getCurrentProject();
   projectNameEl.value = project ? project.name : '';
+  syncProjectTitle();
 }
+// ===== Barre du haut : le nom du projet ouvre le choix des projets, la roue ouvre les autres actions =====
+function syncProjectTitle() {
+  document.getElementById('projectTitleLabel').textContent = projectNameEl.value.trim() || 'Sans titre';
+}
+
+// which : 'picker' (liste des projets), 'menu' (autres actions) ou null (tout fermer)
+function setProjectPanel(which) {
+  const picker = which === 'picker';
+  const menu = which === 'menu';
+  document.getElementById('projectPicker').hidden = !picker;
+  document.getElementById('projectMenu').hidden = !menu;
+  document.getElementById('projectTitleBtn').setAttribute('aria-expanded', String(picker));
+  document.getElementById('projectMenuBtn').classList.toggle('on', menu);
+}
+
+document.getElementById('projectTitleBtn').addEventListener('click', () => {
+  setProjectPanel(document.getElementById('projectPicker').hidden ? 'picker' : null);
+});
+document.getElementById('projectMenuBtn').addEventListener('click', () => {
+  setProjectPanel(document.getElementById('projectMenu').hidden ? 'menu' : null);
+});
+projectNameEl.addEventListener('input', syncProjectTitle);
+projectNameEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') setProjectPanel(null);
+});
+// Choisir un projet referme la liste (le bouton Suppr. la laisse ouverte)
+projectListEl.addEventListener('click', (e) => {
+  if (e.target.closest('.project-item') && !e.target.closest('.project-del')) setProjectPanel(null);
+});
+// Un appui en dehors de la barre referme les panneaux
+document.addEventListener('pointerdown', (e) => {
+  if (!document.getElementById('projectBar').contains(e.target)) setProjectPanel(null);
+});
+syncProjectTitle();
 function loadProject(id) {
   const project = store.projects.find(p => p.id === id);
   if (!project) return;
@@ -7895,7 +8215,7 @@ function specialBuildData() {
   const sequence = getReadingSequence();
   if (!sequence.length) return null;
 
-  const plan = buildInkPlan(sequence, 95);
+  const plan = buildInkPlan(sequence, 95, true);
   let minC = Infinity, maxC = -Infinity, minR = Infinity, maxR = -Infinity;
   plan.items.forEach(it => {
     [it.to].concat(it.froms).forEach(idx => {
