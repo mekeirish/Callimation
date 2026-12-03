@@ -216,10 +216,10 @@
 
 
 
-    /* Boîte à outils */
+    /* Boîte à outils : 5 outils sur la première ligne, Play, Spécial et Rendu sur la seconde */
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(60, minmax(0, 1fr));
       gap: 5px;
       width: 100%;
       max-width: 420px;
@@ -229,20 +229,21 @@
       border: 1px solid #2a2a30;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
     }
-    /* Six outils sur une ligne, puis le bouton Rendu sur toute la largeur */
+    /* Première ligne : 5 boutons égaux. Deuxième ligne : Play, Spécial et Rendu, même style */
     .toolbar .tool-btn {
-      font-size: 9.5px;
+      grid-column: span 12;
+      font-size: 10px;
       letter-spacing: 0;
       gap: 5px;
       padding: 8px 1px;
     }
+    .toolbar .tool-btn.play-btn,
     .toolbar .tool-btn.render-btn {
-      grid-column: 1 / -1;
-      flex-direction: row;
-      min-height: 46px;
-      gap: 8px;
-      font-size: 13px;
-      padding: 8px 12px;
+      grid-column: span 20;
+      font-size: 12px;
+      background-color: #2e2e34;
+      color: #ff8c00;
+      border-color: rgba(255, 140, 0, 0.35);
     }
     /* Barre du haut : projet */
     .project-bar {
@@ -757,6 +758,68 @@
   -webkit-user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
+}
+/* Règle : le carré suit la grille, les deux lignes restent droites à l'écran */
+.ruler-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  overflow: visible;
+}
+.ruler-layer[hidden] {
+  display: none;
+}
+.ruler-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 5;
+}
+.ruler-lines[hidden] {
+  display: none;
+}
+.ruler-line {
+  position: absolute;
+  background-color: rgba(16, 185, 129, 0.85);
+  box-shadow: 0 0 4px rgba(16, 185, 129, 0.8);
+}
+.ruler-line.v {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.ruler-line.h {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.ruler-handle {
+  position: absolute;
+  box-sizing: border-box;
+  background-color: #10b981;
+  border: 1px solid #ffffff;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.ruler-handle::before {
+  content: '';
+  position: absolute;
+  inset: -14px;
+}
+.tool-btn.ruler-on {
+  background-color: #10b981;
+  color: #04130d;
+  border-color: #10b981;
+}
+.grid.is-playing .ruler-layer,
+.grid-viewport.is-fullscreen .ruler-layer {
+  display: none;
 }
 .grid.is-playing .free-layer,
 .grid-viewport.is-fullscreen .free-layer {
@@ -1782,6 +1845,16 @@
     </svg>
   </div>
   <span>Sélectionner</span>
+</button>
+<button class="tool-btn" id="rulerBtn" aria-pressed="false">
+  <div class="play-icon">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="12" y1="2" x2="12" y2="22"></line>
+      <line x1="2" y1="12" x2="22" y2="12"></line>
+      <rect x="9.5" y="9.5" width="5" height="5" fill="currentColor"></rect>
+    </svg>
+  </div>
+  <span>Règle</span>
 </button>
     <button class="tool-btn play-btn" id="playBtn">
       <div class="play-icon">
@@ -8916,6 +8989,126 @@ rotateBtn.addEventListener('click', () => {
   applyView(true);
   if (navigator.vibrate) navigator.vibrate(10);
 });
+// ===== Règle : un carré vert se déplace de carreau en carreau ; deux lignes droites (horizontale et verticale) passent par lui, même quand la grille tourne =====
+const ruler = { on: false, col: Math.floor(cols / 2), row: Math.floor(rows / 2), dragging: false, raf: 0, lastX: null, lastY: null };
+const rulerBtn = document.getElementById('rulerBtn');
+const rulerLayer = document.createElement('div');
+rulerLayer.className = 'ruler-layer';
+rulerLayer.hidden = true;
+const rulerHandle = document.createElement('div');
+rulerHandle.className = 'ruler-handle';
+rulerLayer.appendChild(rulerHandle);
+gridEl.appendChild(rulerLayer);
+
+// Les lignes vivent dans la fenêtre (pas dans la grille) : elles ne tournent donc jamais
+const rulerLines = document.createElement('div');
+rulerLines.className = 'ruler-lines';
+rulerLines.hidden = true;
+const rulerV = document.createElement('div');
+rulerV.className = 'ruler-line v';
+const rulerH = document.createElement('div');
+rulerH.className = 'ruler-line h';
+rulerLines.appendChild(rulerV);
+rulerLines.appendChild(rulerH);
+viewportEl.appendChild(rulerLines);
+
+// Position du carreau (col, row) dans le repère de la grille
+function rulerCellBox(col, row) {
+  const cell = cells[row * cols + col];
+  return { x: cell.offsetLeft, y: cell.offsetTop, w: cell.offsetWidth, h: cell.offsetHeight };
+}
+
+// Place le carré sur son carreau
+function rulerRender() {
+  if (!ruler.on) return;
+  const b = rulerCellBox(ruler.col, ruler.row);
+  rulerHandle.style.left = b.x + 'px';
+  rulerHandle.style.top = b.y + 'px';
+  rulerHandle.style.width = b.w + 'px';
+  rulerHandle.style.height = b.h + 'px';
+  ruler.lastX = null;
+}
+
+// Les lignes suivent le centre du carré à l'écran, image par image (zoom, déplacement et rotation compris)
+function rulerLoop() {
+  if (!ruler.on) {
+    ruler.raf = 0;
+    return;
+  }
+  const hidden = gridEl.classList.contains('is-playing') || viewportEl.classList.contains('is-fullscreen');
+  rulerLines.hidden = hidden;
+  if (!hidden) {
+    const r = rulerHandle.getBoundingClientRect();
+    const v = viewportEl.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2 - v.left);
+    const y = Math.round(r.top + r.height / 2 - v.top);
+    if (x !== ruler.lastX || y !== ruler.lastY) {
+      rulerV.style.left = x + 'px';
+      rulerH.style.top = y + 'px';
+      ruler.lastX = x;
+      ruler.lastY = y;
+    }
+  }
+  ruler.raf = requestAnimationFrame(rulerLoop);
+}
+
+// Carreau le plus proche d'un point de l'écran (zoom et rotation compris)
+function rulerCellAt(clientX, clientY) {
+  const p = freeClientToGrid(clientX, clientY);
+  if (!p) return null;
+  const first = rulerCellBox(0, 0);
+  const next = rulerCellBox(1, 1);
+  const pitchX = next.x - first.x;
+  const pitchY = next.y - first.y;
+  const col = Math.round((p.x - first.x - first.w / 2) / pitchX);
+  const row = Math.round((p.y - first.y - first.h / 2) / pitchY);
+  return { col: Math.max(0, Math.min(cols - 1, col)), row: Math.max(0, Math.min(rows - 1, row)) };
+}
+
+function rulerSet(on) {
+  ruler.on = on;
+  rulerLayer.hidden = !on;
+  rulerLines.hidden = !on;
+  rulerBtn.classList.toggle('ruler-on', on);
+  rulerBtn.setAttribute('aria-pressed', String(on));
+  if (on) {
+    rulerRender();
+    if (!ruler.raf) ruler.raf = requestAnimationFrame(rulerLoop);
+  }
+}
+
+rulerBtn.addEventListener('click', () => {
+  rulerSet(!ruler.on);
+  if (navigator.vibrate) navigator.vibrate(10);
+});
+
+rulerHandle.addEventListener('pointerdown', (e) => {
+  // Le carré se déplace seul : la grille ne bouge pas et ne reçoit pas de toucher
+  e.stopPropagation();
+  e.preventDefault();
+  ruler.dragging = true;
+  rulerHandle.setPointerCapture(e.pointerId);
+});
+rulerHandle.addEventListener('pointermove', (e) => {
+  if (!ruler.dragging) return;
+  e.stopPropagation();
+  const c = rulerCellAt(e.clientX, e.clientY);
+  if (!c || (c.col === ruler.col && c.row === ruler.row)) return;
+  ruler.col = c.col;
+  ruler.row = c.row;
+  rulerRender();
+});
+function rulerEnd(e) {
+  if (!ruler.dragging) return;
+  e.stopPropagation();
+  ruler.dragging = false;
+}
+rulerHandle.addEventListener('pointerup', rulerEnd);
+rulerHandle.addEventListener('pointercancel', rulerEnd);
+rulerHandle.addEventListener('click', (e) => e.stopPropagation());
+
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(rulerRender).observe(gridEl);
+window.addEventListener('resize', rulerRender);
 // Double tap (ou double clic) en plein écran : retour à l'affichage normal
 viewportEl.addEventListener('pointerup', (e) => {
   if (!fs.active) return;
