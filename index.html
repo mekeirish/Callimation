@@ -5300,6 +5300,7 @@ async function hdPickConfig(runtime, data, quality) {
 function hdProgressOpen(onCancel) {
   const box = document.createElement('div');
   box.className = 'hd-progress';
+  box.style.zIndex = '2147483600';
   const text = document.createElement('div');
   text.className = 'hd-progress-text';
   const bar = document.createElement('div');
@@ -5331,6 +5332,10 @@ function hdOfferSave(blob, name) {
   const url = URL.createObjectURL(blob);
   const box = document.createElement('div');
   box.className = 'hd-progress';
+  box.style.top = '50%';
+  box.style.bottom = 'auto';
+  box.style.transform = 'translateY(-50%)';
+  box.style.zIndex = '2147483600';
   const text = document.createElement('div');
   text.className = 'hd-progress-text';
   text.textContent = 'Vidéo prête : ' + (blob.size / 1048576).toFixed(1) + ' Mo';
@@ -5351,6 +5356,24 @@ function hdOfferSave(blob, name) {
   box.appendChild(save);
   box.appendChild(close);
   document.body.appendChild(box);
+
+  // Bouton permanent dans les options : la dernière vidéo reste téléchargeable tant que la page est ouverte
+  const group = document.getElementById('exportHdGroup');
+  if (group) {
+    let again = document.getElementById('hdLastSave');
+    if (!again) {
+      again = document.createElement('a');
+      again.id = 'hdLastSave';
+      again.className = 'hd-save-btn';
+      group.appendChild(again);
+    }
+    if (again.dataset.url) URL.revokeObjectURL(again.dataset.url);
+    const keep = URL.createObjectURL(blob);
+    again.dataset.url = keep;
+    again.href = keep;
+    again.download = name;
+    again.textContent = 'Télécharger la dernière vidéo HD (' + (blob.size / 1048576).toFixed(1) + ' Mo)';
+  }
 }
 
 // Son : calculé hors ligne puis encodé (AAC de préférence, Opus sinon) ; null si impossible
@@ -5546,9 +5569,9 @@ async function exportSignatureVideoHd(withSound) {
     await hdWait(30);
     const blob = mp4Mux({ width: picked.w, height: picked.h, fps: fps, description: description, samples: samples }, audio);
     hdOfferSave(blob, 'signature-hd.mp4');
-    showToast('Vidéo MP4 exportée (' + picked.w + ' × ' + picked.h + ', ' + fps + ' i/s' + (audio ? ', avec sons' : ', sans son') + ')');
+    showToast('HD v4 · vidéo prête (' + picked.w + ' × ' + picked.h + ', ' + fps + ' i/s' + (audio ? ', avec sons' : ', sans son') + ')');
   } catch (err) {
-    showToast('Export MP4 impossible');
+    showToast('Export MP4 impossible : ' + (err && err.message ? err.message : err));
   } finally {
     try {
       if (encoder) encoder.close();
