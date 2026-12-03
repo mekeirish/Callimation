@@ -1116,6 +1116,78 @@
   grid-template-columns: repeat(2, 1fr);
   margin-top: 6px;
 }
+.hd-controls {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.hd-select {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px;
+  border-radius: 10px;
+  border: 1px solid #3f3f46;
+  background: #1c1c21;
+  color: #f4f4f5;
+  font-size: 13px;
+}
+.hd-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid #3f3f46;
+  background: #1c1c21;
+  color: #d4d4d8;
+  font-size: 13px;
+}
+.hd-color input {
+  width: 34px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+.hd-progress {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 16px;
+  z-index: 9999;
+  padding: 12px;
+  border-radius: 14px;
+  background: #141417;
+  border: 1px solid #d4a017;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: #f4f4f5;
+  font-size: 13px;
+}
+.hd-progress-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: #2a2a31;
+  overflow: hidden;
+}
+.hd-progress-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, #d4a017, #ff8c00);
+}
+.hd-progress-cancel {
+  align-self: flex-end;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid #ef4444;
+  background: transparent;
+  color: #fca5a5;
+  font-size: 13px;
+  font-weight: 600;
+}
 .material-choices {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -1499,6 +1571,23 @@
   </div>
   <div class="export-choices export-choices-single">
     <button type="button" class="export-btn" id="exportSvg">SVG vectoriel (sans texture)</button>
+  </div>
+</div>
+<div class="options-group" id="exportHdGroup">
+  <span class="options-hint">Vidéo MP4 très haute qualité : chaque image est calculée une par une, sans en perdre (lent, laissez l'écran allumé). Le MP4 n'a pas de transparence : choisissez la couleur du fond.</span>
+  <div class="hd-controls">
+    <select id="hdQuality" class="hd-select" aria-label="Qualité de la vidéo">
+      <option value="high" selected>Très haute · 2560 px · 60 i/s</option>
+      <option value="max">Maximale · 3200 px · 30 i/s (plus lent)</option>
+    </select>
+    <label class="hd-color">
+      <span>Fond</span>
+      <input type="color" id="hdBgColor" value="#000000">
+    </label>
+  </div>
+  <div class="export-choices export-choices-video">
+    <button type="button" class="export-btn" id="exportVideoHdSound">MP4 HD + sons</button>
+    <button type="button" class="export-btn" id="exportVideoHdSilent">MP4 HD sans son</button>
   </div>
 </div>
     </div>
@@ -4593,6 +4682,49 @@ function signatureRuntimeFactory() {
         return audio ? audio.stream : null;
       },
 
+      // Sons calculés hors ligne (sans lecture) : tampon stéréo de la durée de l'animation, pour les exports vidéo image par image
+      renderAudio: function (sampleRate) {
+        if (!snd || !window.OfflineAudioContext) return Promise.resolve(null);
+        var off = new OfflineAudioContext(2, Math.ceil((end / 1000 / speed + 1) * sampleRate), sampleRate);
+        off.createMediaStreamDestination = function () { return off.createGain(); };
+
+        // makeAudio construit son contexte avec AudioContext : on lui prête le contexte hors ligne le temps de sa création
+        var RealAC = window.AudioContext;
+        var RealWebkit = window.webkitAudioContext;
+        window.AudioContext = function () { return off; };
+        window.webkitAudioContext = undefined;
+        var offline;
+        try {
+          offline = makeAudio();
+        } finally {
+          window.AudioContext = RealAC;
+          window.webkitAudioContext = RealWebkit;
+        }
+        if (!offline) return Promise.resolve(null);
+
+        var saved = audio;
+        audio = offline;
+        var quantum = 128 / sampleRate;
+        var groups = {};
+        items.forEach(function (it, i) {
+          var k = Math.max(1, Math.round(it.t / 1000 / speed / quantum));
+          (groups[k] = groups[k] || []).push(i);
+        });
+        Object.keys(groups).map(Number).sort(function (a, b) { return a - b; }).forEach(function (k) {
+          off.suspend(k * quantum).then(function () {
+            groups[k].forEach(playSound);
+            off.resume();
+          });
+        });
+        return off.startRendering().then(function (buffer) {
+          audio = saved;
+          return buffer;
+        }, function (err) {
+          audio = saved;
+          throw err;
+        });
+      },
+
       // Copie de la forme terminée avec son halo lumineux (nouveau canvas plus grand, fond transparent)
       withHalo: function () {
         var blur = cell * 0.5;
@@ -4920,6 +5052,481 @@ async function exportSignatureVideo(withSound) {
     videoExporting = false;
   }
 }
+// ===== Vidéo MP4 haute qualité : image par image, sans perdre une seule image (lent mais sûr) =====
+// Chaque image est dessinée à son instant exact puis encodée (H.264) ; le fichier MP4 est assemblé ici, sans bibliothèque.
+// Les sons sont calculés hors ligne (AAC, ou Opus si l'AAC n'est pas disponible).
+
+// ----- Écriture MP4 -----
+function mp4Concat(parts) {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(total);
+  let pos = 0;
+  parts.forEach(p => {
+    out.set(p, pos);
+    pos += p.length;
+  });
+  return out;
+}
+
+function mp4U32() {
+  const out = new Uint8Array(arguments.length * 4);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < arguments.length; i++) view.setUint32(i * 4, arguments[i] >>> 0);
+  return out;
+}
+
+function mp4U16() {
+  const out = new Uint8Array(arguments.length * 2);
+  const view = new DataView(out.buffer);
+  for (let i = 0; i < arguments.length; i++) view.setUint16(i * 2, arguments[i] & 0xffff);
+  return out;
+}
+
+function mp4Ascii(text) {
+  return Uint8Array.from(Array.from(text).map(c => c.charCodeAt(0)));
+}
+
+function mp4Box(type) {
+  const body = mp4Concat(Array.prototype.slice.call(arguments, 1));
+  const out = new Uint8Array(8 + body.length);
+  new DataView(out.buffer).setUint32(0, out.length);
+  out.set(mp4Ascii(type), 4);
+  out.set(body, 8);
+  return out;
+}
+
+function mp4Full(type, version, flags) {
+  const rest = Array.prototype.slice.call(arguments, 3);
+  return mp4Box.apply(null, [type, mp4U32(((version << 24) | flags) >>> 0)].concat(rest));
+}
+
+const MP4_MATRIX = mp4U32(0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000);
+const MP4_VIDEO_SCALE = 90000;
+
+// Durées consécutives égales regroupées : [[nombre, durée], ...]
+function mp4Runs(durations) {
+  const runs = [];
+  durations.forEach(d => {
+    const last = runs[runs.length - 1];
+    if (last && last[1] === d) last[0]++;
+    else runs.push([1, d]);
+  });
+  return runs;
+}
+
+function mp4EsDescriptor(config) {
+  const dcd = mp4Concat([
+    Uint8Array.from([0x04, 13 + 2 + config.length, 0x40, 0x15, 0, 0, 0]),
+    mp4U32(0, 0),
+    Uint8Array.from([0x05, config.length]),
+    config
+  ]);
+  const slc = Uint8Array.from([0x06, 0x01, 0x02]);
+  return mp4Concat([Uint8Array.from([0x03, 3 + dcd.length + slc.length, 0, 0, 0]), dcd, slc]);
+}
+
+function mp4OpusSpecific(channels, sampleRate) {
+  // dOps : version 0, canaux, décalage de départ, fréquence d'entrée, gain, famille de canaux 0
+  return mp4Concat([Uint8Array.from([0, channels]), mp4U16(312), mp4U32(sampleRate), mp4U16(0), Uint8Array.from([0])]);
+}
+
+// Un chemin d'échantillons (vidéo ou son) découpé en blocs entrelacés
+function mp4ChunkCounts(count, per) {
+  const out = [];
+  for (let left = count; left > 0; left -= per) out.push(Math.min(per, left));
+  return out;
+}
+
+// video : { width, height, fps, description, samples: [{ data, key }] }
+// audio : null ou { kind: 'aac' | 'opus', sampleRate, channels, description, samples: [{ data, dur }] }
+function mp4Mux(video, audio) {
+  const vDur = MP4_VIDEO_SCALE / video.fps;
+  const vSamples = video.samples;
+  const vCounts = mp4ChunkCounts(vSamples.length, video.fps);
+  const aSamples = audio ? audio.samples : [];
+  const aPer = audio ? Math.max(1, Math.round(audio.sampleRate / (audio.samples[0] ? audio.samples[0].dur : 1024))) : 1;
+  const aCounts = audio ? mp4ChunkCounts(aSamples.length, aPer) : [];
+
+  // Ordre des blocs dans le fichier : une seconde d'images, puis une seconde de son
+  const order = [];
+  let vi = 0, ai = 0, vPos = 0, aPos = 0;
+  while (vi < vCounts.length || ai < aCounts.length) {
+    if (vi < vCounts.length) {
+      order.push({ t: 'v', start: vPos, n: vCounts[vi] });
+      vPos += vCounts[vi++];
+    }
+    if (ai < aCounts.length) {
+      order.push({ t: 'a', start: aPos, n: aCounts[ai] });
+      aPos += aCounts[ai++];
+    }
+  }
+
+  const ftyp = mp4Box('ftyp', mp4Ascii('isom'), mp4U32(512), mp4Ascii('isom'), mp4Ascii('iso2'), mp4Ascii('avc1'), mp4Ascii('mp41'));
+
+  const buildSampleTable = (sizes, runs, chunkCounts, offsets, entry, keys) => {
+    const stsc = [];
+    let prev = -1;
+    chunkCounts.forEach((n, i) => {
+      if (n !== prev) stsc.push(mp4U32(i + 1, n, 1));
+      prev = n;
+    });
+    const parts = [
+      mp4Full('stsd', 0, 0, mp4U32(1), entry),
+      mp4Full('stts', 0, 0, mp4U32(runs.length), mp4Concat(runs.map(r => mp4U32(r[0], r[1])))),
+      mp4Full('stsc', 0, 0, mp4U32(stsc.length), mp4Concat(stsc)),
+      mp4Full('stsz', 0, 0, mp4U32(0, sizes.length), mp4Concat(sizes.map(s => mp4U32(s)))),
+      mp4Full('stco', 0, 0, mp4U32(offsets.length), mp4Concat(offsets.map(o => mp4U32(o))))
+    ];
+    if (keys) parts.splice(2, 0, mp4Full('stss', 0, 0, mp4U32(keys.length), mp4Concat(keys.map(k => mp4U32(k)))));
+    return mp4Box.apply(null, ['stbl'].concat(parts));
+  };
+
+  const dinf = mp4Box('dinf', mp4Full('dref', 0, 0, mp4U32(1), mp4Full('url ', 0, 1)));
+
+  const buildMoov = (vOffsets, aOffsets) => {
+    const videoMs = Math.round(vSamples.length * 1000 / video.fps);
+    const audioMs = audio ? Math.round(aSamples.reduce((n, s) => n + s.dur, 0) * 1000 / audio.sampleRate) : 0;
+    const movieMs = Math.max(videoMs, audioMs);
+
+    const avcEntry = mp4Box('avc1',
+      new Uint8Array(6), mp4U16(1), mp4U16(0, 0), mp4U32(0, 0, 0),
+      mp4U16(video.width, video.height), mp4U32(0x00480000, 0x00480000, 0), mp4U16(1),
+      new Uint8Array(32), mp4U16(0x18, 0xffff),
+      mp4Box('avcC', video.description));
+    const keys = [];
+    vSamples.forEach((s, i) => { if (s.key) keys.push(i + 1); });
+    const vTable = buildSampleTable(vSamples.map(s => s.data.length), mp4Runs(vSamples.map(() => vDur)), vCounts, vOffsets, avcEntry, keys);
+    const vTrak = mp4Box('trak',
+      mp4Full('tkhd', 0, 3, mp4U32(0, 0, 1, 0, videoMs), new Uint8Array(8), mp4U16(0, 0, 0, 0), MP4_MATRIX, mp4U32(video.width << 16, video.height << 16)),
+      mp4Box('mdia',
+        mp4Full('mdhd', 0, 0, mp4U32(0, 0, MP4_VIDEO_SCALE, vSamples.length * vDur), mp4U16(0x55c4, 0)),
+        mp4Full('hdlr', 0, 0, mp4U32(0), mp4Ascii('vide'), mp4U32(0, 0, 0), mp4Ascii('Video\0')),
+        mp4Box('minf', mp4Full('vmhd', 0, 1, mp4U16(0, 0, 0, 0)), dinf, vTable)));
+
+    let aTrak = new Uint8Array(0);
+    if (audio) {
+      const head = [new Uint8Array(6), mp4U16(1), mp4U32(0, 0), mp4U16(audio.channels, 16), mp4U16(0, 0), mp4U32((audio.sampleRate << 16) >>> 0)];
+      const entry = audio.kind === 'aac'
+        ? mp4Box.apply(null, ['mp4a'].concat(head, [mp4Full('esds', 0, 0, mp4EsDescriptor(audio.description))]))
+        : mp4Box.apply(null, ['Opus'].concat(head, [mp4Box('dOps', mp4OpusSpecific(audio.channels, audio.sampleRate))]));
+      const aTable = buildSampleTable(aSamples.map(s => s.data.length), mp4Runs(aSamples.map(s => s.dur)), aCounts, aOffsets, entry, null);
+      aTrak = mp4Box('trak',
+        mp4Full('tkhd', 0, 3, mp4U32(0, 0, 2, 0, audioMs), new Uint8Array(8), mp4U16(0, 0, 0x0100, 0), MP4_MATRIX, mp4U32(0, 0)),
+        mp4Box('mdia',
+          mp4Full('mdhd', 0, 0, mp4U32(0, 0, audio.sampleRate, aSamples.reduce((n, s) => n + s.dur, 0)), mp4U16(0x55c4, 0)),
+          mp4Full('hdlr', 0, 0, mp4U32(0), mp4Ascii('soun'), mp4U32(0, 0, 0), mp4Ascii('Sound\0')),
+          mp4Box('minf', mp4Full('smhd', 0, 0, mp4U16(0, 0)), dinf, aTable)));
+    }
+
+    const mvhd = mp4Full('mvhd', 0, 0, mp4U32(0, 0, 1000, movieMs, 0x00010000), mp4U16(0x0100, 0), new Uint8Array(8), MP4_MATRIX, new Uint8Array(24), mp4U32(audio ? 3 : 2));
+    return mp4Box('moov', mvhd, vTrak, aTrak);
+  };
+
+  // Première passe : taille du moov avec des positions provisoires ; seconde passe : positions réelles
+  const vZero = vCounts.map(() => 0);
+  const aZero = aCounts.map(() => 0);
+  const moovSize = buildMoov(vZero, aZero).length;
+  let pos = ftyp.length + moovSize + 8;
+  const vOffsets = [];
+  const aOffsets = [];
+  const body = [];
+  order.forEach(c => {
+    (c.t === 'v' ? vOffsets : aOffsets).push(pos);
+    const list = c.t === 'v' ? vSamples : aSamples;
+    for (let i = c.start; i < c.start + c.n; i++) {
+      body.push(list[i].data);
+      pos += list[i].data.length;
+    }
+  });
+  const moov = buildMoov(vOffsets, aOffsets);
+  const mdatSize = pos - (ftyp.length + moovSize);
+  if (mdatSize > 0xffffffff) throw new Error('Fichier trop volumineux');
+  return new Blob([ftyp, moov, mp4U32(mdatSize), mp4Ascii('mdat')].concat(body), { type: 'video/mp4' });
+}
+
+// ----- Réglages de qualité -----
+// Niveau H.264 (taille d'image en macroblocs, débit en macroblocs par seconde)
+function hdAvcCodec(w, h, fps) {
+  const mbs = Math.ceil(w / 16) * Math.ceil(h / 16);
+  const levels = [[0x28, 8192, 245760], [0x2a, 8192, 522240], [0x32, 22080, 589824], [0x33, 36864, 983040], [0x34, 36864, 2073600]];
+  const level = levels.find(l => mbs <= l[1] && mbs * fps <= l[2]);
+  return level ? 'avc1.6400' + level[0].toString(16).padStart(2, '0') : null;
+}
+
+// Du plus beau au plus sûr : le premier réglage que l'appareil sait encoder est retenu
+function hdLadder(quality) {
+  const steps = [
+    { side: 2560, fps: 60 },
+    { side: 1920, fps: 60 },
+    { side: 1920, fps: 30 },
+    { side: 1280, fps: 30 }
+  ];
+  if (quality === 'max') steps.unshift({ side: 3200, fps: 30 });
+  return steps;
+}
+
+async function hdPickConfig(runtime, data, quality) {
+  const steps = hdLadder(quality);
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const size = runtime.size(data, step.side);
+    const w = size.w - (size.w % 2);
+    const h = size.h - (size.h % 2);
+    if (step.maxPixels && w * h > step.maxPixels) continue;
+    const codec = hdAvcCodec(w, h, step.fps);
+    if (!codec) continue;
+    const bitrate = Math.round(Math.min(100000000, w * h * step.fps * 0.18));
+    const config = { codec: codec, width: w, height: h, bitrate: bitrate, framerate: step.fps, avc: { format: 'avc' }, latencyMode: 'quality' };
+    try {
+      const res = await VideoEncoder.isConfigSupported(config);
+      if (res && res.supported) return { config: config, fps: step.fps, w: w, h: h };
+    } catch (err) {}
+  }
+  return null;
+}
+
+// ----- Fenêtre de progression -----
+function hdProgressOpen(onCancel) {
+  const box = document.createElement('div');
+  box.className = 'hd-progress';
+  const text = document.createElement('div');
+  text.className = 'hd-progress-text';
+  const bar = document.createElement('div');
+  bar.className = 'hd-progress-bar';
+  const fill = document.createElement('i');
+  bar.appendChild(fill);
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'hd-progress-cancel';
+  cancel.textContent = 'Annuler';
+  cancel.addEventListener('click', onCancel);
+  box.appendChild(text);
+  box.appendChild(bar);
+  box.appendChild(cancel);
+  document.body.appendChild(box);
+  return {
+    set: (label, ratio) => {
+      text.textContent = label;
+      fill.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
+    },
+    close: () => box.remove()
+  };
+}
+
+const hdWait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// Son : calculé hors ligne puis encodé (AAC de préférence, Opus sinon) ; null si impossible
+async function hdEncodeAudio(buffer, isCancelled) {
+  if (!window.AudioEncoder || !window.AudioData || !buffer) return null;
+  const rate = buffer.sampleRate;
+  const candidates = [{ kind: 'aac', codec: 'mp4a.40.2' }, { kind: 'opus', codec: 'opus' }];
+  for (let c = 0; c < candidates.length; c++) {
+    const cand = candidates[c];
+    const config = { codec: cand.codec, sampleRate: rate, numberOfChannels: 2, bitrate: 256000 };
+    try {
+      const res = await AudioEncoder.isConfigSupported(config);
+      if (!res || !res.supported) continue;
+    } catch (err) {
+      continue;
+    }
+
+    const samples = [];
+    let description = null;
+    let failure = null;
+    const encoder = new AudioEncoder({
+      output: (chunk, meta) => {
+        if (!description && meta && meta.decoderConfig && meta.decoderConfig.description) {
+          description = new Uint8Array(meta.decoderConfig.description.slice ? meta.decoderConfig.description.slice(0) : meta.decoderConfig.description);
+        }
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        samples.push({ data: data, dur: Math.round((chunk.duration || 0) * rate / 1e6) });
+      },
+      error: e => { failure = e; }
+    });
+    encoder.configure(config);
+
+    const left = buffer.getChannelData(0);
+    const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
+    const block = 4800;
+    for (let start = 0; start < buffer.length; start += block) {
+      if (isCancelled() || failure) break;
+      const n = Math.min(block, buffer.length - start);
+      const planar = new Float32Array(n * 2);
+      planar.set(left.subarray(start, start + n), 0);
+      planar.set(right.subarray(start, start + n), n);
+      const audioData = new AudioData({ format: 'f32-planar', sampleRate: rate, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round(start * 1e6 / rate), data: planar });
+      encoder.encode(audioData);
+      audioData.close();
+      if (encoder.encodeQueueSize > 8) await hdWait(0);
+    }
+    try {
+      await encoder.flush();
+    } catch (err) {
+      failure = failure || err;
+    }
+    encoder.close();
+    if (failure || isCancelled() || samples.length === 0) continue;
+    // Durée d'un échantillon : si l'encodeur ne la donne pas, 1024 pour l'AAC, 960 pour l'Opus
+    samples.forEach(s => { if (!s.dur) s.dur = cand.kind === 'aac' ? 1024 : 960; });
+    if (cand.kind === 'aac' && !description) continue;
+    return { kind: cand.kind, sampleRate: rate, channels: 2, description: description, samples: samples };
+  }
+  return null;
+}
+
+// ----- Export -----
+async function exportSignatureVideoHd(withSound) {
+  if (videoExporting) return;
+  if (!window.VideoEncoder || !window.VideoFrame) {
+    showToast('Export MP4 non pris en charge ici (utilisez Chrome)');
+    return;
+  }
+
+  const data = buildSignatureData();
+  if (!data) {
+    showToast('Aucun Début sur la grille');
+    return;
+  }
+  data.snd = withSound ? 1 : 0;
+
+  const runtime = signatureRuntimeFactory();
+  runtime.materials = INK_MATERIALS;
+
+  const picked = await hdPickConfig(runtime, data, document.getElementById('hdQuality').value);
+  if (!picked) {
+    showToast("Cet appareil ne sait pas encoder de vidéo MP4 (H.264)");
+    return;
+  }
+
+  let cancelled = false;
+  const ui = hdProgressOpen(() => { cancelled = true; });
+  const isCancelled = () => cancelled;
+  videoExporting = true;
+  let wake = null;
+  let encoder = null;
+
+  try {
+    // L'écran reste allumé pendant le calcul
+    try {
+      if (navigator.wakeLock) wake = await navigator.wakeLock.request('screen');
+    } catch (err) {}
+
+    let end = 0;
+    data.items.forEach(it => { end = Math.max(end, it.t + it.d); });
+    const fps = picked.fps;
+    const frames = Math.ceil((end + 1000) / 1000 * fps);
+
+    // 1. Sons (calculés hors ligne)
+    let audio = null;
+    if (withSound) {
+      ui.set('Préparation des sons…', 0);
+      await hdWait(30);
+      const soundPlayer = runtime.create(document.createElement('canvas'), { data: data, fixedSize: true, sound: true });
+      if (soundPlayer.renderAudio) {
+        const buffer = await soundPlayer.renderAudio(48000);
+        audio = await hdEncodeAudio(buffer, isCancelled);
+      }
+      if (!audio) showToast('Sons non pris en charge ici : vidéo sans son');
+    }
+    if (cancelled) return;
+
+    // 2. Images
+    const canvas = document.createElement('canvas');
+    canvas.width = picked.w;
+    canvas.height = picked.h;
+    const player = runtime.create(canvas, { data: data, fixedSize: true, sound: false });
+
+    const frame = document.createElement('canvas');
+    frame.width = picked.w;
+    frame.height = picked.h;
+    const fctx = frame.getContext('2d');
+    const bg = document.getElementById('hdBgColor').value || '#000000';
+
+    const samples = [];
+    let description = null;
+    let failure = null;
+    encoder = new VideoEncoder({
+      output: (chunk, meta) => {
+        if (!description && meta && meta.decoderConfig && meta.decoderConfig.description) {
+          const d = meta.decoderConfig.description;
+          description = new Uint8Array(d instanceof ArrayBuffer ? d.slice(0) : d);
+        }
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        samples.push({ data: bytes, key: chunk.type === 'key', ts: chunk.timestamp });
+      },
+      error: e => { failure = e; }
+    });
+    encoder.configure(picked.config);
+
+    const started = Date.now();
+    const label = picked.w + ' × ' + picked.h + ' · ' + fps + ' i/s';
+    for (let i = 0; i < frames; i++) {
+      if (cancelled || failure) break;
+      player.draw(i * 1000 / fps);
+      fctx.fillStyle = bg;
+      fctx.fillRect(0, 0, picked.w, picked.h);
+      fctx.drawImage(canvas, 0, 0);
+
+      const vf = new VideoFrame(frame, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+      encoder.encode(vf, { keyFrame: i % (fps * 2) === 0 });
+      vf.close();
+
+      // Pas plus de quelques images en attente : la mémoire reste stable
+      while (encoder.encodeQueueSize > 4 && !failure) await hdWait(4);
+      if (i % 3 === 0) {
+        const done = (i + 1) / frames;
+        const elapsed = (Date.now() - started) / 1000;
+        const left = done > 0.02 ? Math.round(elapsed / done - elapsed) : null;
+        ui.set('Image ' + (i + 1) + ' / ' + frames + ' · ' + label + (left !== null ? ' · reste ~' + left + ' s' : ''), done);
+        await hdWait(0);
+      }
+    }
+
+    if (!cancelled && !failure) {
+      ui.set('Finalisation…', 1);
+      await encoder.flush();
+    }
+    try {
+      encoder.close();
+    } catch (err) {}
+    encoder = null;
+
+    if (cancelled) {
+      showToast('Export annulé');
+      return;
+    }
+    if (failure) throw failure;
+    if (!description || samples.length === 0) throw new Error('Vidéo vide');
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i].ts <= samples[i - 1].ts) throw new Error('Ordre des images non pris en charge');
+    }
+
+    // 3. Fichier MP4
+    ui.set('Assemblage du fichier…', 1);
+    await hdWait(30);
+    const blob = mp4Mux({ width: picked.w, height: picked.h, fps: fps, description: description, samples: samples }, audio);
+    downloadBlob(blob, 'signature-hd.mp4');
+    showToast('Vidéo MP4 exportée (' + picked.w + ' × ' + picked.h + ', ' + fps + ' i/s' + (audio ? ', avec sons' : ', sans son') + ')');
+  } catch (err) {
+    showToast('Export MP4 impossible');
+  } finally {
+    try {
+      if (encoder) encoder.close();
+    } catch (err) {}
+    if (wake) {
+      try {
+        wake.release();
+      } catch (err) {}
+    }
+    ui.close();
+    videoExporting = false;
+  }
+}
+
+document.getElementById('exportVideoHdSound').addEventListener('click', () => exportSignatureVideoHd(true));
+document.getElementById('exportVideoHdSilent').addEventListener('click', () => exportSignatureVideoHd(false));
 
 document.getElementById('exportJsSound').addEventListener('click', () => exportSignatureJs(true));
 document.getElementById('exportJsSilent').addEventListener('click', () => exportSignatureJs(false));
