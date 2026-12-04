@@ -5451,11 +5451,11 @@ function sigScale(img, tw, th) {
         ctx.fill();
       });
       ctx.globalCompositeOperation = 'source-over';
-// Texte : apparaît en fondu comme la signature
+// Texte : apparaît en fondu vers la fin du tracé de la structure
 if (txtImg && data.txt && txtBox && txtImg.complete && txtImg.naturalWidth) {
   var tw2 = Math.max(1, Math.round(txtBox.w)), th2 = Math.max(1, Math.round(txtBox.h));
   if (!txtCache || txtCache.w !== tw2 || txtCache.h !== th2) txtCache = { w: tw2, h: th2, c: sigScale(txtImg, tw2, th2) };
-  ctx.globalAlpha = clamp01((tt + 300) / 900);
+  ctx.globalAlpha = clamp01((tt - (end - 500)) / 900);
   ctx.drawImage(txtCache.c, Math.round(txtBox.x), Math.round(txtBox.y));
   ctx.globalAlpha = 1;
 }
@@ -7298,7 +7298,9 @@ hdSpecialJob = function (prep, picked) {
   const tw = Math.max(1, Math.round(shot.width * TEXT_RATIO));
   const thPx = Math.max(1, Math.round(tw / t.txtA));
   const textY = Math.round(shot.bottom + shot.gap);
-  const pull = shot.cin.sched.pullStart;
+  // Le texte apparaît quand le dernier trait de la structure se termine
+  const units = shot.cin.sched.units;
+  const pull = units.length ? units[units.length - 1].end : shot.cin.sched.pullStart;
   let scaled = null;
   job.drawContent = (i, ctx) => {
     baseDraw(i, octx);
@@ -7315,7 +7317,7 @@ hdSpecialJob = function (prep, picked) {
       ctx.fillRect(0, subH - fadeH, W, fadeH);
     }
     if (bandH) ctx.drawImage(off, 0, subH, W, bandH, 0, subH + T, W, bandH);
-    // Le texte apparaît en fondu quand la caméra rejoint le plan final
+    // Le texte apparaît en fondu à la fin de la construction de la structure
     const time = -lead + i / fps;
     const alpha = specialSmooth((time - pull) / 1.2);
     if (alpha > 0) {
