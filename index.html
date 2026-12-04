@@ -1993,6 +1993,20 @@
     <input type="url" id="sigUrl" class="project-name" placeholder="https://…/signature.png" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Lien direct du PNG de la signature">
     <span class="options-hint" id="sigStatus"></span>
   </div>
+  <label class="options-row" for="txtToggle">
+    <span class="options-text">
+      <span class="options-label">Texte</span>
+      <span class="options-hint">Entre la structure et la signature, exactement à la largeur de la structure (police Al Jazeera)</span>
+    </span>
+    <span class="switch">
+      <input type="checkbox" id="txtToggle">
+      <span class="switch-track"></span>
+    </span>
+  </label>
+  <div class="options-group" id="txtGroup" hidden>
+    <input type="text" id="txtInput" class="project-name" placeholder="Votre texte" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Texte affiché sous la structure">
+    <span class="options-hint" id="txtStatus"></span>
+  </div>
 </div>
     <div class="options-section">
       <span class="options-section-title">Exporter la signature</span>
@@ -5224,6 +5238,15 @@ function signatureRuntimeFactory() {
 // Signature : PNG à fond transparent, petite, tout en bas dans la bande réservée (le dessin ne la touche jamais)
 var sigImg = data.sigEl || null;
 var sigCache = null;
+// Texte : image à fond transparent, placée sous la structure, à la largeur exacte de la structure
+var txtImg = data.txtEl || null;
+var txtCache = null;
+var txtBox = null;
+if (!txtImg && data.txt && typeof Image !== 'undefined') {
+  txtImg = new Image();
+  txtImg.onload = function () { if (!running && drawnTT !== null) draw(drawnTT); };
+  txtImg.src = data.txt;
+}
 if (!sigImg && data.sig && typeof Image !== 'undefined') {
   sigImg = new Image();
   sigImg.onload = function () { if (!running && drawnTT !== null) draw(drawnTT); };
@@ -5284,9 +5307,15 @@ function sigScale(img, tw, th) {
       var span = 1.3 * (data.k || 1) * (data.mk || 1);
       // Signature : une bande en bas est réservée, le dessin se centre au-dessus
       var bandH = data.sig ? H * 0.11 : 0;
-      cell = Math.min((W - 2 * m) / (box.w + span), (H - bandH - 2 * m) / (box.h + span));
+      // Texte : largeur = largeur de la structure ; sa hauteur (et l'écart sous la structure) se calculent en carreaux
+      var tA = data.txt && data.txtA ? data.txtA : 0;
+      var tW = box.w + 1.3 * (data.k || 1) + 0.07;
+      var tUnits = tA ? tW / tA + 0.9 : 0;
+      cell = Math.min((W - 2 * m) / (box.w + span), (H - bandH - 2 * m) / (box.h + span + tUnits));
       ox = (W - box.w * cell) / 2;
-      oy = (H - bandH - box.h * cell) / 2;
+      var top = (H - bandH - (box.h + span + tUnits) * cell) / 2;
+      oy = top + span * cell / 2;
+      txtBox = tA ? { x: (W - tW * cell) / 2, y: top + (box.h + span + 0.9) * cell, w: tW * cell, h: tW * cell / tA } : null;
 
       var bx = ox - cell * 0.65, by = oy - cell * 0.65;
       var bw = box.w * cell + cell * 1.3, bh = box.h * cell + cell * 1.3;
@@ -5422,6 +5451,14 @@ function sigScale(img, tw, th) {
         ctx.fill();
       });
       ctx.globalCompositeOperation = 'source-over';
+// Texte : apparaît en fondu comme la signature
+if (txtImg && data.txt && txtBox && txtImg.complete && txtImg.naturalWidth) {
+  var tw2 = Math.max(1, Math.round(txtBox.w)), th2 = Math.max(1, Math.round(txtBox.h));
+  if (!txtCache || txtCache.w !== tw2 || txtCache.h !== th2) txtCache = { w: tw2, h: th2, c: sigScale(txtImg, tw2, th2) };
+  ctx.globalAlpha = clamp01((tt + 300) / 900);
+  ctx.drawImage(txtCache.c, Math.round(txtBox.x), Math.round(txtBox.y));
+  ctx.globalAlpha = 1;
+}
 // Signature : apparaît en fondu au début, reste en place (jamais sous le dessin : bande réservée)
 if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
   var sa = data.sigA || 1;
@@ -5663,8 +5700,9 @@ if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
     // Dimensions (px) du dessin tourné : le grand côté vaut maxSide
     size: function (data, maxSide) {
       var box = measure(data, data.rot || 0);
-      // Avec une signature, une bande de 11 % de la hauteur est ajoutée en bas
-      var ratio = (box.w + 1.4) / ((box.h + 1.4) / (data.sig ? 0.89 : 1));
+      // Avec une signature, une bande de 11 % de la hauteur est ajoutée en bas ; le texte ajoute sa propre hauteur
+      var tU = data.txt && data.txtA ? (box.w + 1.3 * (data.k || 1) + 0.07) / data.txtA + 0.9 : 0;
+      var ratio = (box.w + 1.4) / ((box.h + 1.4 + tU) / (data.sig ? 0.89 : 1));
       return {
         w: ratio >= 1 ? maxSide : Math.round(maxSide * ratio),
         h: ratio >= 1 ? Math.round(maxSide / ratio) : maxSide
@@ -5811,6 +5849,7 @@ function exportSignatureSvg() {
     return;
   }
   data.sig = null; // le SVG vectoriel n'embarque pas la signature (image)
+  data.txt = null; // ni le texte (image)
   const runtime = signatureRuntimeFactory();
   runtime.materials = INK_MATERIALS;
   const size = runtime.size(data, 2048);
@@ -7085,6 +7124,231 @@ document.getElementById('exportVideoHdSound').addEventListener('click', () => ex
 document.getElementById('exportVideoHdSilent').addEventListener('click', () => exportSignatureVideoHd(false));
 document.getElementById('exportSpecialHdSound').addEventListener('click', () => exportSpecialVideoHd(true));
 document.getElementById('exportSpecialHdSilent').addEventListener('click', () => exportSpecialVideoHd(false));
+// ===== Texte : une ligne en police Al Jazeera, rendue en image transparente (couleur de la texture), =====
+// ===== placée entre la structure et la signature, à la largeur exacte de la structure             =====
+const textState = { key: '', dataUrl: '', img: null, aspect: 1, promise: null, token: 0 };
+const TEXT_FONT = '"Al Jazeera", "Aljazeera", "Al-Jazeera-Arabic", sans-serif';
+const TEXT_SIZE = 360;
+
+const txtToggle = document.getElementById('txtToggle');
+const txtInput = document.getElementById('txtInput');
+const txtGroup = document.getElementById('txtGroup');
+const txtStatus = document.getElementById('txtStatus');
+
+// Réglages enregistrés (le texte et son interrupteur)
+try {
+  const savedText = JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}');
+  if (typeof savedText.txtOn === 'boolean') inkOptions.txtOn = savedText.txtOn;
+  if (typeof savedText.txtValue === 'string') inkOptions.txtValue = savedText.txtValue;
+} catch (e) { }
+
+function textSyncUi() {
+  txtToggle.checked = !!inkOptions.txtOn;
+  txtGroup.hidden = !inkOptions.txtOn;
+  txtInput.value = inkOptions.txtValue || '';
+}
+
+function textSetStatus(text, bad) {
+  txtStatus.textContent = text;
+  txtStatus.style.color = bad ? '#f87171' : '';
+}
+
+// Texte arabe : écrit de droite à gauche
+function textIsRtl(value) {
+  return /[֐-ࣿיִ-﷿ﹰ-﻿]/.test(value);
+}
+
+// Image du texte : rognée au plus juste sur l'encre, remplie avec les couleurs de la texture
+async function textBuild() {
+  const value = (inkOptions.txtValue || '').trim();
+  const token = ++textState.token;
+  if (!inkOptions.txtOn || !value) {
+    Object.assign(textState, { key: '', dataUrl: '', img: null, aspect: 1 });
+    textSetStatus(inkOptions.txtOn ? 'Écrivez le texte à afficher.' : '');
+    return;
+  }
+  textSetStatus('Préparation du texte…');
+  const matKey = defaultMaterial();
+  const key = value + '|' + matKey;
+  textState.promise = (async () => {
+    try {
+      try { await document.fonts.load('400 ' + TEXT_SIZE + 'px ' + TEXT_FONT, value); } catch (e) { }
+      const fontOk = document.fonts.check('400 ' + TEXT_SIZE + 'px "Al Jazeera"', value);
+      const meter = document.createElement('canvas').getContext('2d');
+      meter.font = '400 ' + TEXT_SIZE + 'px ' + TEXT_FONT;
+      meter.direction = textIsRtl(value) ? 'rtl' : 'ltr';
+      meter.textAlign = 'left';
+      meter.textBaseline = 'alphabetic';
+      const m = meter.measureText(value);
+      const left = m.actualBoundingBoxLeft;
+      const inkW = Math.max(1, Math.ceil(m.actualBoundingBoxLeft + m.actualBoundingBoxRight));
+      const inkH = Math.max(1, Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent));
+      const canvas = document.createElement('canvas');
+      canvas.width = inkW;
+      canvas.height = inkH;
+      const ctx = canvas.getContext('2d');
+      ctx.font = meter.font;
+      ctx.direction = meter.direction;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+      const colors = (INK_MATERIALS[matKey] || INK_MATERIALS.gold).body;
+      const grad = ctx.createLinearGradient(0, 0, inkW, 0);
+      colors.forEach((c, i) => grad.addColorStop(i / Math.max(1, colors.length - 1), c));
+      ctx.fillStyle = grad;
+      ctx.fillText(value, left, m.actualBoundingBoxAscent);
+      const dataUrl = canvas.toDataURL('image/png');
+      const img = await signatureDecode(dataUrl);
+      if (token !== textState.token) return;
+      Object.assign(textState, { key: key, dataUrl: dataUrl, img: img, aspect: inkW / inkH });
+      textSetStatus(fontOk ? 'Texte prêt · police Al Jazeera' : 'Police Al Jazeera introuvable : police de secours utilisée.', !fontOk);
+    } catch (err) {
+      if (token !== textState.token) return;
+      Object.assign(textState, { key: '', dataUrl: '', img: null, aspect: 1 });
+      textSetStatus('Texte illisible.', true);
+    }
+  })();
+  return textState.promise;
+}
+
+function textFields() {
+  if (!inkOptions.txtOn || !textState.dataUrl || !textState.img) return null;
+  return { txt: textState.dataUrl, txtA: textState.aspect };
+}
+
+// Les données d'animation portent le texte (comme la signature) ; l'image décodée n'est pas enregistrée dans les exports
+const textAttachBase = signatureAttach;
+signatureAttach = function (data) {
+  data = textAttachBase(data);
+  const t = textFields();
+  if (!t) return data;
+  data.txt = t.txt;
+  data.txtA = t.txtA;
+  Object.defineProperty(data, 'txtEl', { value: textState.img, enumerable: false, configurable: true });
+  return data;
+};
+
+// Les exports attendent aussi le texte
+const textEnsureBase = signatureEnsure;
+signatureEnsure = async function () {
+  await textEnsureBase();
+  if (textState.promise) await textState.promise;
+};
+
+// ----- Play Spécial : le texte apparaît sous la structure dans le plan final -----
+// Position et largeur de la structure à l'écran, mesurées avec la vraie caméra du plan final (aucune approximation)
+const TEXT_SPECIAL_STROKE = 1.25;
+function textSpecialShot(data, W, F) {
+  const cin = specialCompile(data, W / F);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  data.items.forEach(it => {
+    [it.to].concat(it.f).forEach(c => {
+      x0 = Math.min(x0, c[0]); x1 = Math.max(x1, c[0]);
+      y0 = Math.min(y0, c[1]); y1 = Math.max(y1, c[1]);
+    });
+  });
+  const h = TEXT_SPECIAL_STROKE / 2;
+  const vp = specialCamera(cin.poseAt(cin.total), W / F).vp;
+  let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
+  [[x0 - h, y0 - h], [x1 + h, y0 - h], [x0 - h, y1 + h], [x1 + h, y1 + h]].forEach(pt => {
+    const cw = vp[3] * pt[0] + vp[7] * pt[1] + vp[11] * 0.15 + vp[15];
+    const px = ((vp[0] * pt[0] + vp[4] * pt[1] + vp[8] * 0.15 + vp[12]) / cw * 0.5 + 0.5) * W;
+    const py = (0.5 - (vp[1] * pt[0] + vp[5] * pt[1] + vp[9] * 0.15 + vp[13]) / cw * 0.5) * F;
+    minX = Math.min(minX, px); maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
+  });
+  const width = maxX - minX;
+  return { cin: cin, width: width, bottom: maxY, gap: 0.9 * width / (x1 - x0 + TEXT_SPECIAL_STROKE) };
+}
+
+const textSpecialJobBase = hdSpecialJob;
+hdSpecialJob = function (prep, picked) {
+  const t = textFields();
+  if (!t) return textSpecialJobBase(prep, picked);
+  const W = picked.w;
+  const H = picked.h;
+  const sigOn = !!signatureFields().sig;
+  const padB = H * 0.03;
+  // Bande ajoutée en bas seulement si le texte ne tient pas dans l'espace libre sous la structure (point fixe)
+  let T = 0;
+  let shot = null;
+  let th = 0;
+  for (let i = 0; i < 8; i++) {
+    const h2 = H - T;
+    const F = h2 - (sigOn ? Math.round(h2 * SIGNATURE_BAND) : 0);
+    shot = textSpecialShot(prep.data, W, F);
+    th = shot.width / t.txtA;
+    const need = Math.min(H * 0.4, Math.max(0, shot.bottom + shot.gap + th + padB - F));
+    if (Math.abs(need - T) < 0.5) break;
+    T = need;
+  }
+  T = Math.round(T);
+  const inner = Object.assign({}, picked, { h: H - T });
+  const job = textSpecialJobBase(prep, inner);
+  if (!job) return null;
+  const bandH = sigOn ? Math.round(inner.h * SIGNATURE_BAND) : 0;
+  const subH = inner.h - bandH;
+  const off = document.createElement('canvas');
+  off.width = W;
+  off.height = inner.h;
+  const octx = off.getContext('2d');
+  const fps = picked.fps;
+  const lead = PLAY_LEAD_MS / 1000;
+  const baseDraw = job.drawContent;
+  const tw = Math.max(1, Math.round(shot.width));
+  const thPx = Math.max(1, Math.round(tw / t.txtA));
+  const textY = Math.round(shot.bottom + shot.gap);
+  const pull = shot.cin.sched.pullStart;
+  let scaled = null;
+  job.drawContent = (i, ctx) => {
+    baseDraw(i, octx);
+    ctx.fillStyle = '#121212';
+    ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(off, 0, 0, W, subH, 0, 0, W, subH);
+    if (bandH || T) {
+      // Le bas du film se fond dans la bande
+      const fadeH = Math.round(subH * 0.06);
+      const fade = ctx.createLinearGradient(0, subH - fadeH, 0, subH);
+      fade.addColorStop(0, 'rgba(18, 18, 18, 0)');
+      fade.addColorStop(1, 'rgba(18, 18, 18, 1)');
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, subH - fadeH, W, fadeH);
+    }
+    if (bandH) ctx.drawImage(off, 0, subH, W, bandH, 0, subH + T, W, bandH);
+    // Le texte apparaît en fondu quand la caméra rejoint le plan final
+    const time = -lead + i / fps;
+    const alpha = specialSmooth((time - pull) / 1.2);
+    if (alpha > 0) {
+      if (!scaled) scaled = signatureScale(textState.img, tw, thPx);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(scaled, Math.round((W - tw) / 2), textY);
+      ctx.globalAlpha = 1;
+    }
+  };
+  return job;
+};
+
+txtToggle.addEventListener('change', () => {
+  inkOptions.txtOn = txtToggle.checked;
+  saveOptions();
+  textSyncUi();
+  textBuild();
+});
+const txtCommit = () => {
+  const v = txtInput.value;
+  if (v === inkOptions.txtValue && (!v.trim() || textState.dataUrl)) return;
+  inkOptions.txtValue = v;
+  saveOptions();
+  textBuild();
+};
+txtInput.addEventListener('change', txtCommit);
+txtInput.addEventListener('input', () => {
+  clearTimeout(txtInput._t);
+  txtInput._t = setTimeout(txtCommit, 400);
+});
+txtInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') txtInput.blur();
+});
+textSyncUi();
+textBuild();
 
 document.getElementById('exportJsSound').addEventListener('click', () => exportSignatureJs(true));
 document.getElementById('exportJsSilent').addEventListener('click', () => exportSignatureJs(false));
@@ -10806,6 +11070,15 @@ input,textarea,[contenteditable="true"]{
   #mastercode-install{
     bottom:24px;
   }
+}
+/* Police du texte : installée sur l'appareil, sinon chargée depuis un CDN public (npm @dawod/al-jazeera-font-web) */
+@font-face {
+  font-family: "Al Jazeera";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: local("Al Jazeera"), local("Aljazeera"), local("AlJazeera"), local("Al-Jazeera-Arabic-Regular"),
+       url("https://cdn.jsdelivr.net/npm/@dawod/al-jazeera-font-web@1.0.0/fonts/al-jazeera/woff2/al-jazeera-Regular.woff2") format("woff2");
 }
 /* Finition haute qualité : boutons en relief, ombres douces, lisibilité, retour visuel au toucher */
 body {
