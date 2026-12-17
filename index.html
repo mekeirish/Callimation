@@ -2008,6 +2008,28 @@
     <span class="options-hint" id="txtStatus"></span>
   </div>
 </div>
+<div class="options-section">
+  <span class="options-section-title">Ornement</span>
+  <label class="options-row" for="ornToggle">
+    <span class="options-text">
+      <span class="options-label">Nœud artistique</span>
+      <span class="options-hint">Deux longues lignes parallèles reliées en haut ou en bas s'entrecroisent à l'intérieur comme un nœud (rendu seulement, tes carreaux ne changent pas)</span>
+    </span>
+    <span class="switch">
+      <input type="checkbox" id="ornToggle">
+      <span class="switch-track"></span>
+    </span>
+  </label>
+  <div class="options-group" id="ornGroup" hidden>
+    <span class="options-label">Longueur minimale de chaque ligne (carreaux)</span>
+    <div class="speed-choices" role="radiogroup" aria-label="Longueur minimale d'une ligne ornée">
+      <button type="button" class="orn-btn" data-orn="6">6</button>
+      <button type="button" class="orn-btn" data-orn="7">7</button>
+      <button type="button" class="orn-btn" data-orn="8">8</button>
+      <button type="button" class="orn-btn" data-orn="10">10</button>
+    </div>
+  </div>
+</div>
     <div class="options-section">
       <span class="options-section-title">Exporter la signature</span>
 <div class="options-group" id="exportGroup">
@@ -7353,6 +7375,238 @@ txtInput.addEventListener('keydown', (e) => {
 });
 textSyncUi();
 textBuild();
+// ===== Ornement : deux longues lignes parallèles reliées à une extrémité s'entrecroisent (nœud) au rendu =====
+// Travaille sur les données d'animation déjà construites : Play, Spécial et tous les exports en profitent,
+// et la grille de l'utilisateur ne change pas.
+const ornToggle = document.getElementById('ornToggle');
+const ornGroup = document.getElementById('ornGroup');
+const ornButtons = Array.from(document.querySelectorAll('.orn-btn'));
+
+// Réglages enregistrés
+try {
+  const savedOrn = JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}');
+  if (typeof savedOrn.ornOn === 'boolean') inkOptions.ornOn = savedOrn.ornOn;
+  if (Number.isInteger(savedOrn.ornMin) && savedOrn.ornMin >= 4) inkOptions.ornMin = savedOrn.ornMin;
+} catch (e) { }
+if (!inkOptions.ornMin) inkOptions.ornMin = 7;
+
+function ornSyncUi() {
+  ornToggle.checked = !!inkOptions.ornOn;
+  ornGroup.hidden = !inkOptions.ornOn;
+  ornButtons.forEach(btn => btn.classList.toggle('selected', Number(btn.dataset.orn) === inkOptions.ornMin));
+}
+
+// Cherche les lignes droites (chaînes de carreaux dont chaque carreau intérieur n'a que deux voisins alignés)
+function ornFindChains(nodes) {
+  const seen = new Set();
+  const edgeKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+  const straight = n => {
+    if (n.nb.size !== 2) return false;
+    const [a, b] = Array.from(n.nb).map(k => nodes.get(k));
+    const ux = a.p[0] - n.p[0], uy = a.p[1] - n.p[1];
+    const vx = b.p[0] - n.p[0], vy = b.p[1] - n.p[1];
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (!lu || !lv) return false;
+    return Math.abs(ux * vy - uy * vx) < 0.03 * lu * lv && (ux * vx + uy * vy) < 0;
+  };
+  const other = (n, from) => {
+    for (const k of n.nb) if (k !== from.k) return nodes.get(k);
+    return null;
+  };
+  const chains = [];
+  nodes.forEach(n => {
+    n.nb.forEach(mk => {
+      if (seen.has(edgeKey(n.k, mk))) return;
+      const chain = [n, nodes.get(mk)];
+      seen.add(edgeKey(n.k, mk));
+      // vers l'avant
+      while (straight(chain[chain.length - 1])) {
+        const last = chain[chain.length - 1];
+        const next = other(last, chain[chain.length - 2]);
+        if (!next || seen.has(edgeKey(last.k, next.k))) break;
+        seen.add(edgeKey(last.k, next.k));
+        chain.push(next);
+      }
+      // vers l'arrière
+      while (straight(chain[0])) {
+        const first = chain[0];
+        const prev = other(first, chain[1]);
+        if (!prev || seen.has(edgeKey(first.k, prev.k))) break;
+        seen.add(edgeKey(first.k, prev.k));
+        chain.unshift(prev);
+      }
+      chains.push(chain);
+    });
+  });
+  return chains;
+}
+
+// Longueur du pas d'une chaîne, ou 0 si le pas n'est pas régulier (objet libre redimensionné)
+function ornChainUnit(chain) {
+  const first = Math.hypot(chain[1].p[0] - chain[0].p[0], chain[1].p[1] - chain[0].p[1]);
+  for (let i = 2; i < chain.length; i++) {
+    const s = Math.hypot(chain[i].p[0] - chain[i - 1].p[0], chain[i].p[1] - chain[i - 1].p[1]);
+    if (Math.abs(s - first) > first * 0.08) return 0;
+  }
+  return first;
+}
+
+// Y a-t-il un chemin court entre deux carreaux, sans passer à l'intérieur des deux lignes ?
+function ornLinked(nodes, from, to, blocked, maxHops) {
+  let frontier = [from.k];
+  const visited = new Set(frontier);
+  for (let hop = 0; hop < maxHops; hop++) {
+    const next = [];
+    for (const k of frontier) {
+      for (const m of nodes.get(k).nb) {
+        if (m === to.k) return true;
+        if (visited.has(m) || blocked.has(m)) continue;
+        visited.add(m);
+        next.push(m);
+      }
+    }
+    frontier = next;
+  }
+  return false;
+}
+
+function ornamentApply(data) {
+  if (!data || !inkOptions.ornOn || !data.items || !data.items.length) return data;
+  const minLen = inkOptions.ornMin || 7;
+  const keyOf = p => p[0].toFixed(3) + ',' + p[1].toFixed(3);
+  const nodes = new Map();
+  const nodeOf = p => {
+    const k = keyOf(p);
+    let n = nodes.get(k);
+    if (!n) { n = { k: k, p: p, nb: new Set() }; nodes.set(k, n); }
+    return n;
+  };
+  data.items.forEach(it => {
+    const b = nodeOf(it.to);
+    it.f.forEach(fp => {
+      const a = nodeOf(fp);
+      if (a !== b) { a.nb.add(b.k); b.nb.add(a.k); }
+    });
+  });
+
+  // Lignes assez longues, au pas régulier
+  const lines = ornFindChains(nodes)
+    .map(chain => ({ chain: chain, unit: chain.length >= minLen ? ornChainUnit(chain) : 0 }))
+    .filter(l => l.unit > 0);
+
+  const shifts = new Map();
+  const used = new Set();
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length && !used.has(i); j++) {
+      if (used.has(j)) continue;
+      // Les deux lignes sont orientées à partir de leur extrémité commune (le côté relié)
+      let done = false;
+      for (const flipA of [false, true]) {
+        for (const flipB of [false, true]) {
+          if (done) break;
+          const A = flipA ? lines[i].chain.slice().reverse() : lines[i].chain;
+          const B = flipB ? lines[j].chain.slice().reverse() : lines[j].chain;
+          const unit = lines[i].unit;
+          if (Math.abs(lines[j].unit - unit) > unit * 0.08) continue;
+          const LA = A.length, LB = B.length;
+          const ax = (A[LA - 1].p[0] - A[0].p[0]) / (LA - 1);
+          const ay = (A[LA - 1].p[1] - A[0].p[1]) / (LA - 1);
+          const bx = (B[LB - 1].p[0] - B[0].p[0]) / (LB - 1);
+          const by = (B[LB - 1].p[1] - B[0].p[1]) / (LB - 1);
+          // Même direction
+          if (ax * bx + ay * by < unit * unit * 0.97) continue;
+          // Écart entre les deux lignes : perpendiculaire, de 2 ou 3 carreaux
+          const Dx = B[0].p[0] - A[0].p[0];
+          const Dy = B[0].p[1] - A[0].p[1];
+          const gap = Math.hypot(Dx, Dy);
+          const steps = Math.round(gap / unit);
+          if (steps < 2 || steps > 3 || Math.abs(gap / unit - steps) > 0.15) continue;
+          if (Math.abs(Dx * ax + Dy * ay) > unit * unit * 0.3) continue;
+          // Reliées par cette extrémité, et libres à l'autre bout
+          if (A[LA - 1].nb.size !== 1 || B[LB - 1].nb.size !== 1) continue;
+          const blocked = new Set();
+          A.slice(1).forEach(n => blocked.add(n.k));
+          B.slice(1).forEach(n => blocked.add(n.k));
+          if (!ornLinked(nodes, A[0], B[0], blocked, steps + 2)) continue;
+
+          // Positions des croisements le long des lignes
+          const m = Math.min(LA, LB);
+          const count = Math.max(1, Math.floor((m - 1) / (minLen - 1)));
+          const crosses = [];
+          for (let c = 0; c < count; c++) {
+            const at = Math.round((c + 0.5) * (m - 1) / count - steps / 2);
+            if (at < 1 || at + steps > m - 1) continue;
+            if (crosses.length && at < crosses[crosses.length - 1] + steps + 1) continue;
+            crosses.push(at);
+          }
+          if (!crosses.length) continue;
+          // 0 = côté d'origine, 1 = côté opposé, entre les deux pendant le croisement
+          const side = idx => {
+            let value = 0;
+            for (const at of crosses) {
+              if (idx <= at) return value;
+              if (idx >= at + steps) { value = 1 - value; continue; }
+              const t = (idx - at) / steps;
+              return value ? 1 - t : t;
+            }
+            return value;
+          };
+          const moved = [];
+          A.forEach((n, idx) => { const f = side(idx); if (f) moved.push([n.k, n.p[0] + Dx * f, n.p[1] + Dy * f]); });
+          B.forEach((n, idx) => { const f = side(idx); if (f) moved.push([n.k, n.p[0] - Dx * f, n.p[1] - Dy * f]); });
+          // Aucun carreau déplacé ne doit tomber sur un autre dessin
+          const own = new Set(A.concat(B).map(n => n.k));
+          const clash = moved.some(mv => {
+            for (const o of nodes.values()) {
+              if (own.has(o.k) || blocked.has(o.k)) continue;
+              if (Math.hypot(o.p[0] - mv[1], o.p[1] - mv[2]) < unit * 0.8) return true;
+            }
+            return false;
+          });
+          if (clash) continue;
+          moved.forEach(mv => shifts.set(mv[0], [mv[1], mv[2]]));
+          used.add(i);
+          used.add(j);
+          done = true;
+        }
+      }
+    }
+  }
+  if (!shifts.size) return data;
+
+  const moveP = p => {
+    const s = shifts.get(keyOf(p));
+    return s ? [s[0], s[1]] : p;
+  };
+  data.items.forEach(it => {
+    it.to = moveP(it.to);
+    it.f = it.f.map(moveP);
+  });
+  return data;
+}
+
+const ornBuildSignatureBase = buildSignatureData;
+buildSignatureData = function () {
+  return ornamentApply(ornBuildSignatureBase.apply(this, arguments));
+};
+const ornSpecialBuildBase = specialBuildData;
+specialBuildData = function () {
+  return ornamentApply(ornSpecialBuildBase.apply(this, arguments));
+};
+
+ornToggle.addEventListener('change', () => {
+  inkOptions.ornOn = ornToggle.checked;
+  saveOptions();
+  ornSyncUi();
+});
+ornButtons.forEach(btn => {
+  btn.addEventListener('click', () => {
+    inkOptions.ornMin = Number(btn.dataset.orn);
+    saveOptions();
+    ornSyncUi();
+  });
+});
+ornSyncUi();
 
 document.getElementById('exportJsSound').addEventListener('click', () => exportSignatureJs(true));
 document.getElementById('exportJsSilent').addEventListener('click', () => exportSignatureJs(false));
@@ -11083,6 +11337,21 @@ input,textarea,[contenteditable="true"]{
   font-display: swap;
   src: local("Al Jazeera"), local("Aljazeera"), local("AlJazeera"), local("Al-Jazeera-Arabic-Regular"),
        url("https://cdn.jsdelivr.net/npm/@dawod/al-jazeera-font-web@1.0.0/fonts/al-jazeera/woff2/al-jazeera-Regular.woff2") format("woff2");
+}
+.orn-btn {
+  padding: 10px 4px;
+  border-radius: 10px;
+  border: 1px solid #3f3f46;
+  background: #1c1c21;
+  color: #d4d4d8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.orn-btn.selected {
+  background: linear-gradient(135deg, #d4a017, #ff8c00);
+  border-color: transparent;
+  color: #1a1205;
 }
 /* Finition haute qualité : boutons en relief, ombres douces, lisibilité, retour visuel au toucher */
 body {
