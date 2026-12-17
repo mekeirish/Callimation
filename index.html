@@ -1806,6 +1806,10 @@
       <div class="swatch start"></div>
       <span>Début</span>
     </button>
+<button class="tool-btn" data-tool="knot" id="knotBtn">
+  <div class="swatch knot"></div>
+  <span>Nœud</span>
+</button>
 <button class="tool-btn" data-tool="eraser" id="eraserBtn">
   <div class="swatch eraser"></div>
   <span>Gomme</span>
@@ -2013,7 +2017,7 @@
   <label class="options-row" for="ornToggle">
     <span class="options-text">
       <span class="options-label">Nœud artistique</span>
-      <span class="options-hint">Deux lignes parallèles reliées en haut ou en bas s'entrecroisent à l'intérieur comme un nœud (rendu seulement, tes carreaux ne changent pas). Sur la grille, un carreau violet au centre de chaque nœud permet de l'annuler ou de le réactiver.</span>
+      <span class="options-hint">Deux lignes parallèles reliées en haut ou en bas s'entrecroisent une fois à l'intérieur, comme un nœud (rendu seulement, tes carreaux ne changent pas). Sur la grille, un carreau bleu marque le centre de chaque nœud : touche-le pour l'annuler ou le réactiver, glisse-le pour le déplacer. Le bouton Nœud pose un centre à la main.</span>
     </span>
     <span class="switch">
       <input type="checkbox" id="ornToggle">
@@ -2021,7 +2025,17 @@
     </span>
   </label>
   <div class="options-group" id="ornGroup" hidden>
-    <span class="options-label">Longueur minimale de chaque ligne (carreaux)</span>
+    <label class="options-row" for="ornAutoToggle">
+      <span class="options-text">
+        <span class="options-label">Nœuds automatiques</span>
+        <span class="options-hint">Un nœud est proposé sur chaque paire de longues lignes. Désactivé : seuls les nœuds posés avec le bouton Nœud s'appliquent.</span>
+      </span>
+      <span class="switch">
+        <input type="checkbox" id="ornAutoToggle">
+        <span class="switch-track"></span>
+      </span>
+    </label>
+    <span class="options-label">Longueur minimale de chaque ligne (nœuds automatiques, en carreaux)</span>
     <div class="speed-choices" role="radiogroup" aria-label="Longueur minimale d'une ligne ornée" style="grid-template-columns: repeat(5, 1fr);">
       <button type="button" class="orn-btn" data-orn="5">5</button>
       <button type="button" class="orn-btn" data-orn="6">6</button>
@@ -7382,49 +7396,55 @@ txtInput.addEventListener('keydown', (e) => {
 });
 textSyncUi();
 textBuild();
-// ===== Ornement : deux lignes parallèles reliées à une extrémité s'entrecroisent (nœud) au rendu =====
+// ===== Ornement : deux lignes parallèles reliées à une extrémité s'entrecroisent une fois (nœud) au rendu =====
+// Un nœud a un centre posé sur un carreau (carré bleu) : détecté automatiquement, ou posé avec le bouton Nœud,
+// et déplaçable à la main le long des deux lignes.
 // La détection se fait sur la grille (lignes de carreaux alignés). Seul le rendu change : Play, Spécial et tous
 // les exports en profitent, et les carreaux de l'utilisateur ne bougent jamais.
 const ornToggle = document.getElementById('ornToggle');
 const ornGroup = document.getElementById('ornGroup');
 const ornButtons = Array.from(document.querySelectorAll('.orn-btn'));
+const ornAutoToggle = document.getElementById('ornAutoToggle');
+const knotBtn = document.getElementById('knotBtn');
 
 // Réglages enregistrés
 try {
   const savedOrn = JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}');
   if (typeof savedOrn.ornOn === 'boolean') inkOptions.ornOn = savedOrn.ornOn;
   if (Number.isInteger(savedOrn.ornMin) && savedOrn.ornMin >= 4) inkOptions.ornMin = savedOrn.ornMin;
+  if (typeof savedOrn.ornAuto === 'boolean') inkOptions.ornAuto = savedOrn.ornAuto;
 } catch (e) { }
 if (!inkOptions.ornMin) inkOptions.ornMin = 7;
 
 function ornSyncUi() {
   ornToggle.checked = !!inkOptions.ornOn;
+  ornAutoToggle.checked = inkOptions.ornAuto !== false;
   ornGroup.hidden = !inkOptions.ornOn;
   ornButtons.forEach(btn => btn.classList.toggle('selected', Number(btn.dataset.orn) === inkOptions.ornMin));
   ornRefresh();
 }
 
-// ----- Nœuds annulés par l'utilisateur (mémorisés par projet) -----
-const ORN_OFF_KEY = OPTIONS_KEY + '_ornOff';
+// ----- Mémoire par projet : repères posés, nœuds déplacés, nœuds annulés -----
+const ORN_STATE_KEY = OPTIONS_KEY + '_ornState';
 
 function ornProjectId() {
   try { return (store && store.currentId) || '_'; } catch (e) { return '_'; }
 }
-function ornOffAll() {
-  try { return JSON.parse(localStorage.getItem(ORN_OFF_KEY) || '{}') || {}; } catch (e) { return {}; }
+function ornStateGet() {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(ORN_STATE_KEY) || '{}') || {}; } catch (e) { all = {}; }
+  const st = all[ornProjectId()] || {};
+  return {
+    marks: Array.isArray(st.marks) ? st.marks.filter(Number.isInteger) : [],
+    moved: st.moved && typeof st.moved === 'object' ? st.moved : {},
+    off: Array.isArray(st.off) ? st.off : []
+  };
 }
-function ornOffList() {
-  const list = ornOffAll()[ornProjectId()];
-  return Array.isArray(list) ? list : [];
-}
-function ornOffToggle(key) {
-  const all = ornOffAll();
-  const list = ornOffList().slice();
-  const at = list.indexOf(key);
-  if (at >= 0) list.splice(at, 1); else list.push(key);
-  all[ornProjectId()] = list;
-  try { localStorage.setItem(ORN_OFF_KEY, JSON.stringify(all)); } catch (e) { }
-  return at < 0;
+function ornStateSave(st) {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(ORN_STATE_KEY) || '{}') || {}; } catch (e) { all = {}; }
+  all[ornProjectId()] = st;
+  try { localStorage.setItem(ORN_STATE_KEY, JSON.stringify(all)); } catch (e) { }
 }
 
 // ----- Détection -----
@@ -7442,38 +7462,20 @@ function ornSourceCells() {
   return cells;
 }
 
-// Un nœud = deux lignes droites de carreaux (au moins minLen chacune), parallèles à 2 ou 3 carreaux d'écart,
-// reliées par un chemin court à une extrémité. Les lignes se croisent à l'intérieur, jamais à l'extérieur.
-function ornDetect(cells, minLen) {
+// Outils de lecture de la grille. o = 'h' : ligne L = rangée, s = colonne ; o = 'v' : ligne L = colonne, s = rangée
+function ornCtx(cells) {
   const filled = (col, row) => col >= 0 && row >= 0 && col < cols && row < rows && cells.has(row * cols + col);
-  // o = 'h' : ligne L = rangée, s = colonne ; o = 'v' : ligne L = colonne, s = rangée
   const at = (o, L, s) => (o === 'h' ? filled(s, L) : filled(L, s));
   const cellIdx = (o, L, s) => (o === 'h' ? L * cols + s : s * cols + L);
-
-  // Lignes droites : suites de carreaux alignés (les branches latérales n'empêchent pas la ligne d'exister)
-  const runs = [];
-  const byLine = new Map();
-  ['h', 'v'].forEach(o => {
-    const lines = o === 'h' ? rows : cols;
-    const along = o === 'h' ? cols : rows;
-    for (let L = 0; L < lines; L++) {
-      let s = 0;
-      while (s < along) {
-        if (!at(o, L, s)) { s++; continue; }
-        let e = s;
-        while (e + 1 < along && at(o, L, e + 1)) e++;
-        if (e - s + 1 >= minLen) {
-          const run = { id: runs.length, o: o, L: L, s: s, e: e };
-          runs.push(run);
-          const k = o + L;
-          if (!byLine.has(k)) byLine.set(k, []);
-          byLine.get(k).push(run);
-        }
-        s = e + 1;
-      }
-    }
-  });
-
+  // La suite de carreaux alignés qui contient (L, s)
+  const runAt = (o, L, s) => {
+    if (!at(o, L, s)) return null;
+    let a = s;
+    let e = s;
+    while (at(o, L, a - 1)) a--;
+    while (at(o, L, e + 1)) e++;
+    return { o: o, L: L, s: a, e: e };
+  };
   // Chemin court entre les deux carreaux d'extrémité, sans passer à l'intérieur des deux lignes
   const linked = (o, A, B, a0, steps) => {
     const key = (L, s) => L * 1000 + s;
@@ -7501,47 +7503,21 @@ function ornDetect(cells, minLen) {
     }
     return false;
   };
-
-  const candidates = [];
-  runs.forEach(A => {
-    [2, 3].forEach(steps => {
-      (byLine.get(A.o + (A.L + steps)) || []).forEach(B => {
-        if (Math.max(A.s, B.s) > Math.min(A.e, B.e)) return;
-        ['low', 'high'].forEach(end => {
-          const knot = ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen);
-          if (knot) candidates.push(knot);
-        });
-      });
-    });
-  });
-
-  // Les meilleurs d'abord ; une ligne ne sert qu'à un seul nœud, un carreau ne bouge qu'une fois
-  candidates.sort((a, b) => (b.count - a.count) || (b.span - a.span) || (a.key < b.key ? -1 : 1));
-  const usedRuns = new Set();
-  const moved = new Set();
-  const knots = [];
-  candidates.forEach(k => {
-    if (usedRuns.has(k.runA) || usedRuns.has(k.runB)) return;
-    if (k.moves.some(m => moved.has(m[0]))) return;
-    usedRuns.add(k.runA);
-    usedRuns.add(k.runB);
-    k.moves.forEach(m => moved.add(m[0]));
-    knots.push(k);
-  });
-  return knots;
+  return { at: at, cellIdx: cellIdx, runAt: runAt, linked: linked };
 }
 
-function ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen) {
+// Deux lignes A (au-dessus) et B (à 2 ou 3 carreaux), reliées à l'extrémité 'low' ou 'high' : où peut-on croiser ?
+function ornPairInfo(ctx, A, B, steps, end) {
+  const at = ctx.at;
   const o = A.o;
-  const sg = 1; // B est toujours plus loin que A (L croissant)
   const dir = end === 'low' ? 1 : -1;
   const a0 = end === 'low' ? A.s : A.e;
   const b0 = end === 'low' ? B.s : B.e;
   if (a0 !== b0) return null;
   const LA = A.e - A.s + 1;
   const LB = B.e - B.s + 1;
+  if (!ctx.linked(o, A, B, a0, steps)) return null;
   const Mx = Math.max(LA, LB) - 1;
-  if (!linked(o, A, B, a0, steps)) return null;
 
   // Chaque position le long des lignes est-elle libre de tout autre dessin (autour des deux lignes et entre elles) ?
   const clean = [false];
@@ -7550,7 +7526,7 @@ function ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen) {
     const inA = idx <= LA - 1;
     const inB = idx <= LB - 1;
     let ok = true;
-    for (let L = A.L - sg; L <= B.L + sg && ok; L++) {
+    for (let L = A.L - 1; L <= B.L + 1 && ok; L++) {
       const expected = (L === A.L && inA) || (L === B.L && inB);
       if (at(o, L, s) !== expected) ok = false;
     }
@@ -7559,9 +7535,7 @@ function ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen) {
     if (ok && inB && idx === LB - 1) ok = !at(o, B.L - 1, s + dir) && !at(o, B.L + 1, s + dir);
     clean.push(ok);
   }
-
-  // Anneau fermé : si l'autre bout est fermé par un trait droit entre les deux lignes (même longueur), il peut
-  // rester en place pendant que les deux lignes s'échangent : le trait garde le même aspect
+  // Anneau fermé : un trait droit entre les deux lignes (même longueur) peut rester en place pendant qu'elles s'échangent
   if (LA === LB && Mx >= 1) {
     const sF = a0 + dir * Mx;
     let cap = true;
@@ -7572,85 +7546,200 @@ function ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen) {
     }
     if (cap) clean[Mx] = true;
   }
-
-  // Meilleur tronçon propre : un nombre impair de croisements exige que les deux lignes finissent libres
-  let best = null;
-  let i = 1;
-  while (i <= Mx) {
-    if (!clean[i]) { i++; continue; }
-    const lo = i;
-    while (i + 1 <= Mx && clean[i + 1]) i++;
-    const hi = i;
-    i++;
-    const toEnd = hi === Mx;
-    const aMin = Math.max(1, lo - 1);
-    const E = toEnd ? hi : hi + 1;
-    const span = E - aMin;
-    if (span < steps) continue;
-    const cMax = Math.floor((span + 1) / (steps + 1));
-    let c = Math.min(cMax, Math.max(1, Math.floor(span / (minLen - 1))));
-    if (!toEnd && c % 2) c--;
-    if (c === 0 && !toEnd && cMax >= 2) c = 2;
-    if (c < 1) continue;
-    if (!best || c > best.c || (c === best.c && span > best.span)) best = { c: c, aMin: aMin, E: E, span: span };
+  // Le côté relié est-il un trait droit ? Alors il peut aussi s'échanger : le croisement tourne ce côté-là
+  let straight = true;
+  for (let L = A.L + 1; L <= B.L - 1; L++) if (!at(o, L, a0)) straight = false;
+  let clean0 = false;
+  if (straight) {
+    clean0 = !at(o, A.L - 1, a0) && !at(o, B.L + 1, a0);
+    for (let L = A.L; L <= B.L; L++) if (at(o, L, a0 - dir)) clean0 = false;
   }
-  if (!best) return null;
-
-  const ats = [];
-  for (let ci = 0; ci < best.c; ci++) {
-    let a = Math.round(best.aMin + (ci + 0.5) * best.span / best.c - steps / 2);
-    const lowB = ci ? ats[ci - 1] + steps + 1 : best.aMin;
-    const highB = best.E - steps - (best.c - 1 - ci) * (steps + 1);
-    a = Math.max(lowB, Math.min(highB, a));
-    ats.push(a);
-  }
-  // 0 = côté d'origine, 1 = côté opposé, entre les deux pendant le croisement
-  const side = idx => {
-    let value = 0;
-    for (const a of ats) {
-      if (idx <= a) return value;
-      if (idx >= a + steps) { value = 1 - value; continue; }
-      const t = (idx - a) / steps;
-      return value ? 1 - t : t;
-    }
-    return value;
-  };
-  const D = B.L - A.L;
-  const moves = [];
-  for (let idx = 1; idx <= LA - 1; idx++) {
-    const f = side(idx);
-    if (f) moves.push([cellIdx(o, A.L, a0 + dir * idx), o === 'h' ? 0 : D * f, o === 'h' ? D * f : 0]);
-  }
-  for (let idx = 1; idx <= LB - 1; idx++) {
-    const f = side(idx);
-    if (f) moves.push([cellIdx(o, B.L, a0 + dir * idx), o === 'h' ? 0 : -D * f, o === 'h' ? -D * f : 0]);
-  }
-  if (!moves.length) return null;
-
-  // Centre du nœud (en carreaux, décimales possibles)
-  const sMid = a0 + dir * (ats[0] + ats[ats.length - 1] + steps) / 2;
-  const lMid = (A.L + B.L) / 2;
-  const cx = o === 'h' ? sMid : lMid;
-  const cy = o === 'h' ? lMid : sMid;
-  return {
-    key: o + Math.round(cx * 2) + '_' + Math.round(cy * 2),
-    cx: cx,
-    cy: cy,
-    count: best.c,
-    span: best.span,
-    runA: A.id,
-    runB: B.id,
-    moves: moves,
-    on: true
-  };
+  return { o: o, A: A, B: B, steps: steps, dir: dir, a0: a0, LA: LA, LB: LB, minL: Math.min(LA, LB), Mx: Mx, clean: clean, clean0: clean0, cellIdx: ctx.cellIdx };
 }
 
-// Nœuds de la grille actuelle, avec leur état (actif ou annulé)
+// Un seul croisement dont le début est à la position `a` le long des lignes.
+// mode 'cap' : le côté relié s'échange (le bout opposé n'est pas touché, il peut continuer vers d'autres formes)
+// mode 'far' : le côté libre s'échange (les deux lignes doivent finir libres)
+function ornWindow(info, a, mode) {
+  const steps = info.steps;
+  if (a < 0 || a + steps > info.minL - 1) return null;
+  let side;
+  if (mode === 'cap') {
+    if (!info.clean0) return null;
+    for (let idx = 1; idx <= a + steps - 1; idx++) if (!info.clean[idx]) return null;
+    side = idx => (idx <= a ? 1 : idx >= a + steps ? 0 : 1 - (idx - a) / steps);
+  } else {
+    if (a < 1) return null;
+    for (let idx = a + 1; idx <= info.Mx; idx++) if (!info.clean[idx]) return null;
+    side = idx => (idx <= a ? 0 : idx >= a + steps ? 1 : (idx - a) / steps);
+  }
+  const o = info.o;
+  const D = info.B.L - info.A.L;
+  const moves = [];
+  for (let idx = 0; idx <= info.LA - 1; idx++) {
+    const f = side(idx);
+    if (f) moves.push([info.cellIdx(o, info.A.L, info.a0 + info.dir * idx), o === 'h' ? 0 : D * f, o === 'h' ? D * f : 0]);
+  }
+  for (let idx = 0; idx <= info.LB - 1; idx++) {
+    const f = side(idx);
+    if (f) moves.push([info.cellIdx(o, info.B.L, info.a0 + info.dir * idx), o === 'h' ? 0 : -D * f, o === 'h' ? -D * f : 0]);
+  }
+  if (!moves.length) return null;
+  return { moves: moves, size: mode === 'cap' ? a + steps : info.Mx - a };
+}
+
+function ornRunStarts(info) {
+  return [info.cellIdx(info.o, info.A.L, info.A.s), info.cellIdx(info.o, info.B.L, info.B.s)];
+}
+
+// Nœud automatique d'une paire de lignes : un croisement au milieu
+function ornAutoKnot(info) {
+  const steps = info.steps;
+  const mid = info.Mx / 2 - steps / 2;
+  let a = 0;
+  let w = null;
+  // Côté relié d'abord (le plus sûr), sinon côté libre
+  let H = 0;
+  while (H + 1 <= info.Mx && info.clean[H + 1]) H++;
+  const maxCap = Math.min(H - steps + 1, info.minL - 1 - steps);
+  if (info.clean0 && maxCap >= 0) {
+    a = Math.max(0, Math.min(maxCap, Math.round(mid)));
+    w = ornWindow(info, a, 'cap');
+  }
+  if (!w) {
+    let F = info.Mx + 1;
+    while (F - 1 >= 1 && info.clean[F - 1]) F--;
+    const minFar = Math.max(1, F - 1);
+    const maxFar = info.minL - 1 - steps;
+    if (maxFar >= minFar) {
+      a = Math.max(minFar, Math.min(maxFar, Math.round(mid)));
+      w = ornWindow(info, a, 'far');
+    }
+  }
+  if (!w) return null;
+  const sMid = info.a0 + info.dir * (a + steps / 2);
+  const lMid = (info.A.L + info.B.L) / 2;
+  const col = Math.floor(info.o === 'h' ? sMid : lMid);
+  const row = Math.floor(info.o === 'h' ? lMid : sMid);
+  return { key: info.o + col + '_' + row, cx: col, cy: row, span: info.Mx, moves: w.moves, starts: ornRunStarts(info) };
+}
+
+// Tous les nœuds automatiques : les lignes d'au moins minLen carreaux, deux par deux
+function ornDetectAuto(ctx, minLen) {
+  const runs = [];
+  const byLine = new Map();
+  ['h', 'v'].forEach(o => {
+    const lines = o === 'h' ? rows : cols;
+    const along = o === 'h' ? cols : rows;
+    for (let L = 0; L < lines; L++) {
+      let s = 0;
+      while (s < along) {
+        if (!ctx.at(o, L, s)) { s++; continue; }
+        let e = s;
+        while (e + 1 < along && ctx.at(o, L, e + 1)) e++;
+        if (e - s + 1 >= minLen) {
+          const run = { id: runs.length, o: o, L: L, s: s, e: e };
+          runs.push(run);
+          const k = o + L;
+          if (!byLine.has(k)) byLine.set(k, []);
+          byLine.get(k).push(run);
+        }
+        s = e + 1;
+      }
+    }
+  });
+  const candidates = [];
+  runs.forEach(A => {
+    [2, 3].forEach(steps => {
+      (byLine.get(A.o + (A.L + steps)) || []).forEach(B => {
+        if (Math.max(A.s, B.s) > Math.min(A.e, B.e)) return;
+        ['low', 'high'].forEach(end => {
+          const info = ornPairInfo(ctx, A, B, steps, end);
+          const knot = info && ornAutoKnot(info);
+          if (knot) { knot.runA = A.id; knot.runB = B.id; candidates.push(knot); }
+        });
+      });
+    });
+  });
+  // Les plus longues d'abord ; une ligne ne sert qu'à un seul nœud
+  candidates.sort((x, y) => (y.span - x.span) || (x.key < y.key ? -1 : 1));
+  const usedRuns = new Set();
+  const out = [];
+  candidates.forEach(k => {
+    if (usedRuns.has(k.runA) || usedRuns.has(k.runB)) return;
+    usedRuns.add(k.runA);
+    usedRuns.add(k.runB);
+    out.push(k);
+  });
+  return out;
+}
+
+// Nœud centré sur un carreau précis (posé à la main ou déplacé) : il faut deux lignes de part et d'autre
+function ornKnotAtCell(ctx, col, row) {
+  if (ctx.at('h', row, col)) return null;
+  let best = null;
+  ['h', 'v'].forEach(o => {
+    const L = o === 'h' ? row : col;
+    const s = o === 'h' ? col : row;
+    [[1, 1], [1, 2], [2, 1]].forEach(ab => {
+      const A = ctx.runAt(o, L - ab[0], s);
+      const B = ctx.runAt(o, L + ab[1], s);
+      if (!A || !B) return;
+      const steps = ab[0] + ab[1];
+      for (let g = A.L + 1; g < B.L; g++) if (ctx.at(o, g, s)) return;
+      ['low', 'high'].forEach(end => {
+        const info = ornPairInfo(ctx, A, B, steps, end);
+        if (!info) return;
+        const idxC = Math.abs(s - info.a0);
+        const a0w = idxC - 1;
+        [0, -1, 1].forEach(shift => {
+          ['cap', 'far'].forEach(mode => {
+            const w = ornWindow(info, a0w + shift, mode);
+            if (!w) return;
+            const score = Math.abs(shift) * 100 + w.size;
+            if (!best || score < best.score) best = { score: score, moves: w.moves, starts: ornRunStarts(info) };
+          });
+        });
+      });
+    });
+  });
+  return best;
+}
+
+// Nœuds de la grille actuelle : automatiques + posés à la main, avec leur état (actif, annulé, sans lignes autour)
 function ornKnotsNow() {
-  const off = new Set(ornOffList());
-  const knots = ornDetect(ornSourceCells(), inkOptions.ornMin || 7);
-  knots.forEach(k => { k.on = !off.has(k.key); });
-  return knots;
+  const st = ornStateGet();
+  const off = new Set(st.off);
+  const ctx = ornCtx(ornSourceCells());
+  const out = [];
+  const moved = new Set();
+  const claimed = new Set();
+  const conflict = k => k.moves.some(m => moved.has(m[0])) || k.starts.some(c => claimed.has(c));
+  const take = k => { k.moves.forEach(m => moved.add(m[0])); k.starts.forEach(c => claimed.add(c)); };
+  const record = (key, kind, cell, knot) => {
+    const r = { key: key, kind: kind, cx: cell % cols, cy: Math.floor(cell / cols), cell: cell, valid: !!knot, moves: knot ? knot.moves : [], starts: knot ? knot.starts : [] };
+    if (r.valid && conflict(r)) { r.valid = false; r.moves = []; r.starts = []; }
+    if (r.valid) take(r);
+    r.on = r.valid && !off.has(key);
+    out.push(r);
+  };
+  // 1. Repères posés avec le bouton Nœud, puis nœuds automatiques déplacés à la main
+  st.marks.forEach(cell => record('m' + cell, 'mark', cell, ornKnotAtCell(ctx, cell % cols, Math.floor(cell / cols))));
+  const autos = inkOptions.ornAuto === false ? [] : ornDetectAuto(ctx, inkOptions.ornMin || 7);
+  const autoKeys = new Set(autos.map(a => a.key));
+  Object.keys(st.moved).forEach(key => {
+    const cell = st.moved[key];
+    if (!autoKeys.has(key) || !Number.isInteger(cell)) return;
+    record(key, 'auto', cell, ornKnotAtCell(ctx, cell % cols, Math.floor(cell / cols)));
+  });
+  // 2. Nœuds automatiques restants
+  autos.forEach(a => {
+    if (st.moved[a.key] !== undefined) return;
+    // Un nœud automatique ne double jamais un nœud posé à la main sur les mêmes lignes
+    if (conflict(a)) return;
+    record(a.key, 'auto', a.cy * cols + a.cx, a);
+  });
+  return out;
 }
 
 // Décalage (en carreaux) de chaque carreau touché par un nœud actif, copies du bouton 4 comprises
@@ -7732,19 +7821,29 @@ specialBuildData = function () {
   return ornBuilt(ornSpecialBuildBase, this, arguments);
 };
 
-// ----- Carreaux d'action : un par nœud, au centre, sur la grille seulement (jamais dans l'aperçu ni les exports) -----
+// ----- Carreaux de nœud : un par nœud, posé sur un carreau de la grille (jamais dans l'aperçu ni les exports) -----
+// Toucher = annuler / réactiver. Glisser = déplacer le centre du nœud. Avec l'outil Nœud, toucher = retirer.
 const ornLayer = document.createElement('div');
 ornLayer.className = 'orn-layer';
 ornLayer.hidden = true;
 gridEl.appendChild(ornLayer);
 let ornRaf = 0;
+const ornDrag = { on: false, moved: false, id: -1 };
 
 function ornRefresh() {
   if (ornRaf) return;
   ornRaf = requestAnimationFrame(() => {
     ornRaf = 0;
+    if (ornDrag.on) return;
     try { ornDrawTiles(); } catch (e) { ornLayer.hidden = true; }
   });
+}
+
+function ornPlaceTile(btn, col, row, geo) {
+  btn.style.left = (geo.x0 + col * geo.px) + 'px';
+  btn.style.top = (geo.y0 + row * geo.py) + 'px';
+  btn.style.width = geo.w + 'px';
+  btn.style.height = geo.h + 'px';
 }
 
 function ornDrawTiles() {
@@ -7757,30 +7856,148 @@ function ornDrawTiles() {
   knots.forEach(k => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'orn-knot' + (k.on ? ' on' : '');
-    btn.setAttribute('aria-label', k.on ? 'Annuler ce nœud' : 'Activer ce nœud');
-    btn.style.left = (geo.x0 + k.cx * geo.px) + 'px';
-    btn.style.top = (geo.y0 + k.cy * geo.py) + 'px';
-    btn.style.width = geo.w + 'px';
-    btn.style.height = geo.h + 'px';
+    btn.className = 'orn-knot' + (k.on ? ' on' : k.valid ? ' off' : ' bad');
+    btn.setAttribute('aria-label', k.on ? 'Nœud actif : toucher pour annuler, glisser pour déplacer' : 'Nœud annulé : toucher pour réactiver');
+    ornPlaceTile(btn, k.cx, k.cy, geo);
     btn.innerHTML = k.on
       ? '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2L8 8M8 2L2 8"></path></svg>'
       : '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 2V8M2 5H8"></path></svg>';
-    // Le carreau d'action ne bouge pas la grille et ne pose aucun carreau
+    let startX = 0;
+    let startY = 0;
+    // Le carreau de nœud ne bouge pas la grille et ne pose aucun carreau
     btn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       e.preventDefault();
+      ornDrag.on = true;
+      ornDrag.moved = false;
+      ornDrag.id = e.pointerId;
+      startX = e.clientX;
+      startY = e.clientY;
+      try { btn.setPointerCapture(e.pointerId); } catch (err) { }
     });
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('pointermove', (e) => {
+      if (!ornDrag.on || e.pointerId !== ornDrag.id) return;
       e.stopPropagation();
-      const nowOn = ornOffToggle(k.key);
-      showToast(nowOn ? 'Nœud activé' : 'Nœud annulé');
-      if (navigator.vibrate) navigator.vibrate(10);
-      ornDrawTiles();
+      if (!ornDrag.moved && Math.hypot(e.clientX - startX, e.clientY - startY) > 7) ornDrag.moved = true;
+      if (!ornDrag.moved) return;
+      const c = rulerCellAt(e.clientX, e.clientY);
+      if (c) ornPlaceTile(btn, c.col, c.row, geo);
+      btn._cell = c;
     });
+    const finish = (e) => {
+      if (!ornDrag.on || e.pointerId !== ornDrag.id) return;
+      e.stopPropagation();
+      ornDrag.on = false;
+      if (ornDrag.moved && btn._cell && e.type === 'pointerup') {
+        ornMoveKnot(k, btn._cell.col, btn._cell.row);
+      } else if (!ornDrag.moved && e.type === 'pointerup') {
+        ornTapKnot(k);
+      } else {
+        ornDrawTiles();
+      }
+      // Le toucher qui suit ne doit pas être pris par la grille
+      setTimeout(() => { ornDrag.moved = false; }, 0);
+    };
+    btn.addEventListener('pointerup', finish);
+    btn.addEventListener('pointercancel', finish);
+    btn.addEventListener('click', (e) => e.stopPropagation());
     ornLayer.appendChild(btn);
   });
 }
+
+function ornTapKnot(k) {
+  const st = ornStateGet();
+  if (currentTool === 'knot') {
+    // Outil Nœud : toucher un carreau de nœud le retire (repère posé) ou l'annule (nœud automatique)
+    if (k.kind === 'mark') {
+      st.marks = st.marks.filter(c => c !== k.cell);
+      showToast('Nœud retiré');
+    } else {
+      if (!st.off.includes(k.key)) st.off.push(k.key);
+      showToast('Nœud annulé');
+    }
+  } else if (!k.valid) {
+    if (k.kind === 'mark') st.marks = st.marks.filter(c => c !== k.cell);
+    showToast('Ce carreau n\'est plus entre deux lignes : retiré');
+  } else {
+    const at = st.off.indexOf(k.key);
+    if (at >= 0) st.off.splice(at, 1); else st.off.push(k.key);
+    showToast(at >= 0 ? 'Nœud activé' : 'Nœud annulé');
+  }
+  ornStateSave(st);
+  if (navigator.vibrate) navigator.vibrate(10);
+  ornDrawTiles();
+}
+
+// Déplace le centre d'un nœud : il doit retomber entre deux lignes
+function ornMoveKnot(k, col, row) {
+  const ctx = ornCtx(ornSourceCells());
+  const cell = row * cols + col;
+  if (cell !== k.cell) {
+    if (!ornKnotAtCell(ctx, col, row)) {
+      showToast('Place le nœud entre deux lignes parallèles reliées');
+      if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
+      ornDrawTiles();
+      return;
+    }
+    const st = ornStateGet();
+    if (k.kind === 'mark') st.marks = st.marks.map(c => (c === k.cell ? cell : c));
+    else st.moved[k.key] = cell;
+    // Un nœud déplacé est réactivé
+    st.off = st.off.filter(key => key !== k.key);
+    if (k.kind === 'mark') st.off = st.off.filter(key => key !== 'm' + cell);
+    ornStateSave(st);
+    if (navigator.vibrate) navigator.vibrate(15);
+  }
+  ornDrawTiles();
+}
+
+// ----- Bouton Nœud : toucher un carreau entre deux lignes pose le centre d'un nœud -----
+const ornSetToolBase = setTool;
+setTool = function () {
+  const result = ornSetToolBase.apply(this, arguments);
+  knotBtn.classList.toggle('selected', currentTool === 'knot');
+  return result;
+};
+knotBtn.addEventListener('click', () => {
+  if (isPlaying) stopPlayback();
+  if (currentTool === 'knot') {
+    setTool('start');
+    return;
+  }
+  setTool('knot');
+  if (!inkOptions.ornOn) {
+    inkOptions.ornOn = true;
+    saveOptions();
+    ornSyncUi();
+  }
+  showToast('Touche un carreau entre deux lignes');
+});
+gridEl.addEventListener('click', (e) => {
+  if (currentTool !== 'knot') return;
+  const cellEl = e.target.closest('.cell');
+  if (!cellEl) return;
+  const cell = Number(cellEl.dataset.index);
+  const st = ornStateGet();
+  if (st.marks.includes(cell)) {
+    st.marks = st.marks.filter(c => c !== cell);
+    ornStateSave(st);
+    showToast('Nœud retiré');
+  } else {
+    const ctx = ornCtx(ornSourceCells());
+    if (!ornKnotAtCell(ctx, cell % cols, Math.floor(cell / cols))) {
+      showToast('Place le nœud entre deux lignes parallèles reliées');
+      if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
+      return;
+    }
+    st.marks.push(cell);
+    st.off = st.off.filter(key => key !== 'm' + cell);
+    ornStateSave(st);
+    showToast('Nœud posé');
+  }
+  if (navigator.vibrate) navigator.vibrate(15);
+  ornDrawTiles();
+});
 
 // Les carreaux d'action suivent la grille (ajout, gomme, déplacement, annuler, changement de projet…)
 const ornRenderGridBase = renderGrid;
@@ -7803,6 +8020,11 @@ ornButtons.forEach(btn => {
     saveOptions();
     ornSyncUi();
   });
+});
+ornAutoToggle.addEventListener('change', () => {
+  inkOptions.ornAuto = ornAutoToggle.checked;
+  saveOptions();
+  ornSyncUi();
 });
 ornSyncUi();
 
@@ -11574,8 +11796,8 @@ input,textarea,[contenteditable="true"]{
   padding: 0;
   border-radius: 28%;
   border: 1px solid #ffffff;
-  background: linear-gradient(135deg, #a855f7, #6d28d9);
-  box-shadow: 0 0 5px rgba(168, 85, 247, 0.9);
+  background: linear-gradient(135deg, #60a5fa, #2563eb);
+  box-shadow: 0 0 5px rgba(59, 130, 246, 0.9);
   pointer-events: auto;
   touch-action: none;
   cursor: pointer;
@@ -11594,17 +11816,43 @@ input,textarea,[contenteditable="true"]{
   stroke-linecap: round;
   pointer-events: none;
 }
-.orn-knot:not(.on) {
+.orn-knot.off {
   background: #27272a;
-  border: 1px dashed #a78bfa;
+  border: 1px dashed #60a5fa;
   box-shadow: none;
 }
-.orn-knot:not(.on) svg {
-  stroke: #a78bfa;
+.orn-knot.off svg {
+  stroke: #60a5fa;
+}
+.orn-knot.bad {
+  background: #27272a;
+  border: 1px dashed #f87171;
+  box-shadow: none;
+}
+.orn-knot.bad svg {
+  stroke: #f87171;
 }
 .grid.is-playing .orn-layer,
 .grid-viewport.is-fullscreen .orn-layer {
   display: none;
+}
+/* Bouton Nœud (bleu) : quatre outils, puis trois, puis Play, Spécial et Rendu */
+.toolbar .tool-btn {
+  grid-column: span 15;
+  min-height: 54px;
+}
+.toolbar #moveBtn,
+.toolbar #rulerBtn,
+.toolbar #fourBtn {
+  grid-column: span 20;
+}
+.swatch.knot {
+  background-color: #3b82f6;
+}
+.toolbar .tool-btn#knotBtn.selected {
+  border-color: #3b82f6;
+  background-image: linear-gradient(180deg, #1e3358 0%, #172640 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 3px rgba(59, 130, 246, 0.22), 0 4px 12px rgba(59, 130, 246, 0.25);
 }
 /* Finition haute qualité : boutons en relief, ombres douces, lisibilité, retour visuel au toucher */
 body {
