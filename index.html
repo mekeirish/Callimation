@@ -2013,7 +2013,7 @@
   <label class="options-row" for="ornToggle">
     <span class="options-text">
       <span class="options-label">Nœud artistique</span>
-      <span class="options-hint">Deux longues lignes parallèles reliées en haut ou en bas s'entrecroisent à l'intérieur comme un nœud (rendu seulement, tes carreaux ne changent pas)</span>
+      <span class="options-hint">Deux lignes parallèles reliées en haut ou en bas s'entrecroisent à l'intérieur comme un nœud (rendu seulement, tes carreaux ne changent pas). Sur la grille, un carreau violet au centre de chaque nœud permet de l'annuler ou de le réactiver.</span>
     </span>
     <span class="switch">
       <input type="checkbox" id="ornToggle">
@@ -2022,7 +2022,8 @@
   </label>
   <div class="options-group" id="ornGroup" hidden>
     <span class="options-label">Longueur minimale de chaque ligne (carreaux)</span>
-    <div class="speed-choices" role="radiogroup" aria-label="Longueur minimale d'une ligne ornée">
+    <div class="speed-choices" role="radiogroup" aria-label="Longueur minimale d'une ligne ornée" style="grid-template-columns: repeat(5, 1fr);">
+      <button type="button" class="orn-btn" data-orn="5">5</button>
       <button type="button" class="orn-btn" data-orn="6">6</button>
       <button type="button" class="orn-btn" data-orn="7">7</button>
       <button type="button" class="orn-btn" data-orn="8">8</button>
@@ -5332,12 +5333,12 @@ function sigScale(img, tw, th) {
       // Texte : largeur = largeur de la structure ; sa hauteur (et l'écart sous la structure) se calculent en carreaux
       var tA = data.txt && data.txtA ? data.txtA : 0;
       var tW = (box.w + 1.3 * (data.k || 1) + 0.07) * 0.5; // moitié de la largeur de la structure
-      var tUnits = tA ? tW / tA + 0.9 : 0;
+      var tUnits = tA ? tW / tA + 3 : 0; // 2,4 carreaux d'air sous la structure + 0,6 sous le texte
       cell = Math.min((W - 2 * m) / (box.w + span), (H - bandH - 2 * m) / (box.h + span + tUnits));
       ox = (W - box.w * cell) / 2;
       var top = (H - bandH - (box.h + span + tUnits) * cell) / 2;
       oy = top + span * cell / 2;
-      txtBox = tA ? { x: (W - tW * cell) / 2, y: top + (box.h + span + 0.9) * cell, w: tW * cell, h: tW * cell / tA } : null;
+      txtBox = tA ? { x: (W - tW * cell) / 2, y: top + (box.h + span + 2.4) * cell, w: tW * cell, h: tW * cell / tA } : null;
 
       var bx = ox - cell * 0.65, by = oy - cell * 0.65;
       var bw = box.w * cell + cell * 1.3, bh = box.h * cell + cell * 1.3;
@@ -5723,7 +5724,7 @@ if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
     size: function (data, maxSide) {
       var box = measure(data, data.rot || 0);
       // Avec une signature, une bande de 11 % de la hauteur est ajoutée en bas ; le texte ajoute sa propre hauteur
-      var tU = data.txt && data.txtA ? (box.w + 1.3 * (data.k || 1) + 0.07) * 0.5 / data.txtA + 0.9 : 0;
+      var tU = data.txt && data.txtA ? (box.w + 1.3 * (data.k || 1) + 0.07) * 0.5 / data.txtA + 3 : 0;
       var ratio = (box.w + 1.4) / ((box.h + 1.4 + tU) / (data.sig ? 0.89 : 1));
       return {
         w: ratio >= 1 ? maxSide : Math.round(maxSide * ratio),
@@ -7261,6 +7262,9 @@ signatureEnsure = async function () {
 const TEXT_SPECIAL_STROKE = 1.25;
 // Largeur du texte = la moitié de la largeur de la structure
 const TEXT_RATIO = 0.5;
+// Espaces (en carreaux) : entre la structure et le texte, puis entre le texte et la signature
+const TEXT_GAP_UP = 2.4;
+const TEXT_GAP_DOWN = 0.6;
 function textSpecialShot(data, W, F) {
   const cin = specialCompile(data, W / F);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -7280,7 +7284,8 @@ function textSpecialShot(data, W, F) {
     minX = Math.min(minX, px); maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
   });
   const width = maxX - minX;
-  return { cin: cin, width: width, bottom: maxY, gap: 0.9 * width / (x1 - x0 + TEXT_SPECIAL_STROKE) };
+  const unit = width / (x1 - x0 + TEXT_SPECIAL_STROKE);
+  return { cin: cin, width: width, bottom: maxY, gap: TEXT_GAP_UP * unit, pad: TEXT_GAP_DOWN * unit };
 }
 
 const textSpecialJobBase = hdSpecialJob;
@@ -7290,7 +7295,6 @@ hdSpecialJob = function (prep, picked) {
   const W = picked.w;
   const H = picked.h;
   const sigOn = !!signatureFields().sig;
-  const padB = H * 0.03;
   // Bande ajoutée en bas seulement si le texte ne tient pas dans l'espace libre sous la structure (point fixe)
   let T = 0;
   let shot = null;
@@ -7300,7 +7304,7 @@ hdSpecialJob = function (prep, picked) {
     const F = h2 - (sigOn ? Math.round(h2 * SIGNATURE_BAND) : 0);
     shot = textSpecialShot(prep.data, W, F);
     th = shot.width * TEXT_RATIO / t.txtA;
-    const need = Math.min(H * 0.4, Math.max(0, shot.bottom + shot.gap + th + padB - F));
+    const need = Math.min(H * 0.4, Math.max(0, shot.bottom + shot.gap + th + shot.pad - F));
     if (Math.abs(need - T) < 0.5) break;
     T = need;
   }
@@ -7319,7 +7323,10 @@ hdSpecialJob = function (prep, picked) {
   const baseDraw = job.drawContent;
   const tw = Math.max(1, Math.round(shot.width * TEXT_RATIO));
   const thPx = Math.max(1, Math.round(tw / t.txtA));
-  const textY = Math.round(shot.bottom + shot.gap);
+  // Beaucoup de place libre : le texte descend un peu pour que structure, texte et signature restent aérés
+  const freeBelow = (inner.h - bandH) - shot.bottom - shot.gap - th - shot.pad;
+  const lift = Math.max(0, Math.min(freeBelow * 0.4, shot.pad * 3.5));
+  const textY = Math.round(shot.bottom + shot.gap + lift);
   // Le texte apparaît quand le dernier trait de la structure se termine
   const units = shot.cin.sched.units;
   const pull = units.length ? units[units.length - 1].end : shot.cin.sched.pullStart;
@@ -7375,9 +7382,9 @@ txtInput.addEventListener('keydown', (e) => {
 });
 textSyncUi();
 textBuild();
-// ===== Ornement : deux longues lignes parallèles reliées à une extrémité s'entrecroisent (nœud) au rendu =====
-// Travaille sur les données d'animation déjà construites : Play, Spécial et tous les exports en profitent,
-// et la grille de l'utilisateur ne change pas.
+// ===== Ornement : deux lignes parallèles reliées à une extrémité s'entrecroisent (nœud) au rendu =====
+// La détection se fait sur la grille (lignes de carreaux alignés). Seul le rendu change : Play, Spécial et tous
+// les exports en profitent, et les carreaux de l'utilisateur ne bougent jamais.
 const ornToggle = document.getElementById('ornToggle');
 const ornGroup = document.getElementById('ornGroup');
 const ornButtons = Array.from(document.querySelectorAll('.orn-btn'));
@@ -7394,205 +7401,396 @@ function ornSyncUi() {
   ornToggle.checked = !!inkOptions.ornOn;
   ornGroup.hidden = !inkOptions.ornOn;
   ornButtons.forEach(btn => btn.classList.toggle('selected', Number(btn.dataset.orn) === inkOptions.ornMin));
+  ornRefresh();
 }
 
-// Cherche les lignes droites (chaînes de carreaux dont chaque carreau intérieur n'a que deux voisins alignés)
-function ornFindChains(nodes) {
-  const seen = new Set();
-  const edgeKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
-  const straight = n => {
-    if (n.nb.size !== 2) return false;
-    const [a, b] = Array.from(n.nb).map(k => nodes.get(k));
-    const ux = a.p[0] - n.p[0], uy = a.p[1] - n.p[1];
-    const vx = b.p[0] - n.p[0], vy = b.p[1] - n.p[1];
-    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
-    if (!lu || !lv) return false;
-    return Math.abs(ux * vy - uy * vx) < 0.03 * lu * lv && (ux * vx + uy * vy) < 0;
-  };
-  const other = (n, from) => {
-    for (const k of n.nb) if (k !== from.k) return nodes.get(k);
-    return null;
-  };
-  const chains = [];
-  nodes.forEach(n => {
-    n.nb.forEach(mk => {
-      if (seen.has(edgeKey(n.k, mk))) return;
-      const chain = [n, nodes.get(mk)];
-      seen.add(edgeKey(n.k, mk));
-      // vers l'avant
-      while (straight(chain[chain.length - 1])) {
-        const last = chain[chain.length - 1];
-        const next = other(last, chain[chain.length - 2]);
-        if (!next || seen.has(edgeKey(last.k, next.k))) break;
-        seen.add(edgeKey(last.k, next.k));
-        chain.push(next);
-      }
-      // vers l'arrière
-      while (straight(chain[0])) {
-        const first = chain[0];
-        const prev = other(first, chain[1]);
-        if (!prev || seen.has(edgeKey(first.k, prev.k))) break;
-        seen.add(edgeKey(first.k, prev.k));
-        chain.unshift(prev);
-      }
-      chains.push(chain);
-    });
+// ----- Nœuds annulés par l'utilisateur (mémorisés par projet) -----
+const ORN_OFF_KEY = OPTIONS_KEY + '_ornOff';
+
+function ornProjectId() {
+  try { return (store && store.currentId) || '_'; } catch (e) { return '_'; }
+}
+function ornOffAll() {
+  try { return JSON.parse(localStorage.getItem(ORN_OFF_KEY) || '{}') || {}; } catch (e) { return {}; }
+}
+function ornOffList() {
+  const list = ornOffAll()[ornProjectId()];
+  return Array.isArray(list) ? list : [];
+}
+function ornOffToggle(key) {
+  const all = ornOffAll();
+  const list = ornOffList().slice();
+  const at = list.indexOf(key);
+  if (at >= 0) list.splice(at, 1); else list.push(key);
+  all[ornProjectId()] = list;
+  try { localStorage.setItem(ORN_OFF_KEY, JSON.stringify(all)); } catch (e) { }
+  return at < 0;
+}
+
+// ----- Détection -----
+// Les copies du bouton 4 ne sont jamais détectées : elles reprennent les nœuds de la forme d'origine
+function ornIsCopy(groupId) {
+  try { return fourCopyK.has(groupId); } catch (e) { return false; }
+}
+
+function ornSourceCells() {
+  const cells = new Set();
+  getReadingSequence().forEach(entry => {
+    if (entry.cellIndex >= FREE_BASE || ornIsCopy(entry.groupId)) return;
+    cells.add(entry.cellIndex);
   });
-  return chains;
+  return cells;
 }
 
-// Longueur du pas d'une chaîne, ou 0 si le pas n'est pas régulier (objet libre redimensionné)
-function ornChainUnit(chain) {
-  const first = Math.hypot(chain[1].p[0] - chain[0].p[0], chain[1].p[1] - chain[0].p[1]);
-  for (let i = 2; i < chain.length; i++) {
-    const s = Math.hypot(chain[i].p[0] - chain[i - 1].p[0], chain[i].p[1] - chain[i - 1].p[1]);
-    if (Math.abs(s - first) > first * 0.08) return 0;
-  }
-  return first;
-}
+// Un nœud = deux lignes droites de carreaux (au moins minLen chacune), parallèles à 2 ou 3 carreaux d'écart,
+// reliées par un chemin court à une extrémité. Les lignes se croisent à l'intérieur, jamais à l'extérieur.
+function ornDetect(cells, minLen) {
+  const filled = (col, row) => col >= 0 && row >= 0 && col < cols && row < rows && cells.has(row * cols + col);
+  // o = 'h' : ligne L = rangée, s = colonne ; o = 'v' : ligne L = colonne, s = rangée
+  const at = (o, L, s) => (o === 'h' ? filled(s, L) : filled(L, s));
+  const cellIdx = (o, L, s) => (o === 'h' ? L * cols + s : s * cols + L);
 
-// Y a-t-il un chemin court entre deux carreaux, sans passer à l'intérieur des deux lignes ?
-function ornLinked(nodes, from, to, blocked, maxHops) {
-  let frontier = [from.k];
-  const visited = new Set(frontier);
-  for (let hop = 0; hop < maxHops; hop++) {
-    const next = [];
-    for (const k of frontier) {
-      for (const m of nodes.get(k).nb) {
-        if (m === to.k) return true;
-        if (visited.has(m) || blocked.has(m)) continue;
-        visited.add(m);
-        next.push(m);
+  // Lignes droites : suites de carreaux alignés (les branches latérales n'empêchent pas la ligne d'exister)
+  const runs = [];
+  const byLine = new Map();
+  ['h', 'v'].forEach(o => {
+    const lines = o === 'h' ? rows : cols;
+    const along = o === 'h' ? cols : rows;
+    for (let L = 0; L < lines; L++) {
+      let s = 0;
+      while (s < along) {
+        if (!at(o, L, s)) { s++; continue; }
+        let e = s;
+        while (e + 1 < along && at(o, L, e + 1)) e++;
+        if (e - s + 1 >= minLen) {
+          const run = { id: runs.length, o: o, L: L, s: s, e: e };
+          runs.push(run);
+          const k = o + L;
+          if (!byLine.has(k)) byLine.set(k, []);
+          byLine.get(k).push(run);
+        }
+        s = e + 1;
       }
     }
-    frontier = next;
-  }
-  return false;
-}
-
-function ornamentApply(data) {
-  if (!data || !inkOptions.ornOn || !data.items || !data.items.length) return data;
-  const minLen = inkOptions.ornMin || 7;
-  const keyOf = p => p[0].toFixed(3) + ',' + p[1].toFixed(3);
-  const nodes = new Map();
-  const nodeOf = p => {
-    const k = keyOf(p);
-    let n = nodes.get(k);
-    if (!n) { n = { k: k, p: p, nb: new Set() }; nodes.set(k, n); }
-    return n;
-  };
-  data.items.forEach(it => {
-    const b = nodeOf(it.to);
-    it.f.forEach(fp => {
-      const a = nodeOf(fp);
-      if (a !== b) { a.nb.add(b.k); b.nb.add(a.k); }
-    });
   });
 
-  // Lignes assez longues, au pas régulier
-  const lines = ornFindChains(nodes)
-    .map(chain => ({ chain: chain, unit: chain.length >= minLen ? ornChainUnit(chain) : 0 }))
-    .filter(l => l.unit > 0);
-
-  const shifts = new Map();
-  const used = new Set();
-  for (let i = 0; i < lines.length; i++) {
-    for (let j = i + 1; j < lines.length && !used.has(i); j++) {
-      if (used.has(j)) continue;
-      // Les deux lignes sont orientées à partir de leur extrémité commune (le côté relié)
-      let done = false;
-      for (const flipA of [false, true]) {
-        for (const flipB of [false, true]) {
-          if (done) break;
-          const A = flipA ? lines[i].chain.slice().reverse() : lines[i].chain;
-          const B = flipB ? lines[j].chain.slice().reverse() : lines[j].chain;
-          const unit = lines[i].unit;
-          if (Math.abs(lines[j].unit - unit) > unit * 0.08) continue;
-          const LA = A.length, LB = B.length;
-          const ax = (A[LA - 1].p[0] - A[0].p[0]) / (LA - 1);
-          const ay = (A[LA - 1].p[1] - A[0].p[1]) / (LA - 1);
-          const bx = (B[LB - 1].p[0] - B[0].p[0]) / (LB - 1);
-          const by = (B[LB - 1].p[1] - B[0].p[1]) / (LB - 1);
-          // Même direction
-          if (ax * bx + ay * by < unit * unit * 0.97) continue;
-          // Écart entre les deux lignes : perpendiculaire, de 2 ou 3 carreaux
-          const Dx = B[0].p[0] - A[0].p[0];
-          const Dy = B[0].p[1] - A[0].p[1];
-          const gap = Math.hypot(Dx, Dy);
-          const steps = Math.round(gap / unit);
-          if (steps < 2 || steps > 3 || Math.abs(gap / unit - steps) > 0.15) continue;
-          if (Math.abs(Dx * ax + Dy * ay) > unit * unit * 0.3) continue;
-          // Reliées par cette extrémité, et libres à l'autre bout
-          if (A[LA - 1].nb.size !== 1 || B[LB - 1].nb.size !== 1) continue;
-          const blocked = new Set();
-          A.slice(1).forEach(n => blocked.add(n.k));
-          B.slice(1).forEach(n => blocked.add(n.k));
-          if (!ornLinked(nodes, A[0], B[0], blocked, steps + 2)) continue;
-
-          // Positions des croisements le long des lignes
-          const m = Math.min(LA, LB);
-          const count = Math.max(1, Math.floor((m - 1) / (minLen - 1)));
-          const crosses = [];
-          for (let c = 0; c < count; c++) {
-            const at = Math.round((c + 0.5) * (m - 1) / count - steps / 2);
-            if (at < 1 || at + steps > m - 1) continue;
-            if (crosses.length && at < crosses[crosses.length - 1] + steps + 1) continue;
-            crosses.push(at);
-          }
-          if (!crosses.length) continue;
-          // 0 = côté d'origine, 1 = côté opposé, entre les deux pendant le croisement
-          const side = idx => {
-            let value = 0;
-            for (const at of crosses) {
-              if (idx <= at) return value;
-              if (idx >= at + steps) { value = 1 - value; continue; }
-              const t = (idx - at) / steps;
-              return value ? 1 - t : t;
-            }
-            return value;
-          };
-          const moved = [];
-          A.forEach((n, idx) => { const f = side(idx); if (f) moved.push([n.k, n.p[0] + Dx * f, n.p[1] + Dy * f]); });
-          B.forEach((n, idx) => { const f = side(idx); if (f) moved.push([n.k, n.p[0] - Dx * f, n.p[1] - Dy * f]); });
-          // Aucun carreau déplacé ne doit tomber sur un autre dessin
-          const own = new Set(A.concat(B).map(n => n.k));
-          const clash = moved.some(mv => {
-            for (const o of nodes.values()) {
-              if (own.has(o.k) || blocked.has(o.k)) continue;
-              if (Math.hypot(o.p[0] - mv[1], o.p[1] - mv[2]) < unit * 0.8) return true;
-            }
-            return false;
-          });
-          if (clash) continue;
-          moved.forEach(mv => shifts.set(mv[0], [mv[1], mv[2]]));
-          used.add(i);
-          used.add(j);
-          done = true;
+  // Chemin court entre les deux carreaux d'extrémité, sans passer à l'intérieur des deux lignes
+  const linked = (o, A, B, a0, steps) => {
+    const key = (L, s) => L * 1000 + s;
+    const blocked = new Set();
+    for (let s = A.s; s <= A.e; s++) if (s !== a0) blocked.add(key(A.L, s));
+    for (let s = B.s; s <= B.e; s++) if (s !== a0) blocked.add(key(B.L, s));
+    const goal = key(B.L, a0);
+    const seen = new Set([key(A.L, a0)]);
+    let frontier = [[A.L, a0]];
+    for (let hop = 0; hop < steps + 2; hop++) {
+      const next = [];
+      for (const p of frontier) {
+        for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nL = p[0] + d[0];
+          const ns = p[1] + d[1];
+          if (!at(o, nL, ns)) continue;
+          const k = key(nL, ns);
+          if (k === goal) return true;
+          if (seen.has(k) || blocked.has(k)) continue;
+          seen.add(k);
+          next.push([nL, ns]);
         }
       }
+      frontier = next;
     }
-  }
-  if (!shifts.size) return data;
-
-  const moveP = p => {
-    const s = shifts.get(keyOf(p));
-    return s ? [s[0], s[1]] : p;
+    return false;
   };
-  data.items.forEach(it => {
-    it.to = moveP(it.to);
-    it.f = it.f.map(moveP);
+
+  const candidates = [];
+  runs.forEach(A => {
+    [2, 3].forEach(steps => {
+      (byLine.get(A.o + (A.L + steps)) || []).forEach(B => {
+        if (Math.max(A.s, B.s) > Math.min(A.e, B.e)) return;
+        ['low', 'high'].forEach(end => {
+          const knot = ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen);
+          if (knot) candidates.push(knot);
+        });
+      });
+    });
   });
-  return data;
+
+  // Les meilleurs d'abord ; une ligne ne sert qu'à un seul nœud, un carreau ne bouge qu'une fois
+  candidates.sort((a, b) => (b.count - a.count) || (b.span - a.span) || (a.key < b.key ? -1 : 1));
+  const usedRuns = new Set();
+  const moved = new Set();
+  const knots = [];
+  candidates.forEach(k => {
+    if (usedRuns.has(k.runA) || usedRuns.has(k.runB)) return;
+    if (k.moves.some(m => moved.has(m[0]))) return;
+    usedRuns.add(k.runA);
+    usedRuns.add(k.runB);
+    k.moves.forEach(m => moved.add(m[0]));
+    knots.push(k);
+  });
+  return knots;
+}
+
+function ornKnotFor(at, cellIdx, linked, A, B, steps, end, minLen) {
+  const o = A.o;
+  const sg = 1; // B est toujours plus loin que A (L croissant)
+  const dir = end === 'low' ? 1 : -1;
+  const a0 = end === 'low' ? A.s : A.e;
+  const b0 = end === 'low' ? B.s : B.e;
+  if (a0 !== b0) return null;
+  const LA = A.e - A.s + 1;
+  const LB = B.e - B.s + 1;
+  const Mx = Math.max(LA, LB) - 1;
+  if (!linked(o, A, B, a0, steps)) return null;
+
+  // Chaque position le long des lignes est-elle libre de tout autre dessin (autour des deux lignes et entre elles) ?
+  const clean = [false];
+  for (let idx = 1; idx <= Mx; idx++) {
+    const s = a0 + dir * idx;
+    const inA = idx <= LA - 1;
+    const inB = idx <= LB - 1;
+    let ok = true;
+    for (let L = A.L - sg; L <= B.L + sg && ok; L++) {
+      const expected = (L === A.L && inA) || (L === B.L && inB);
+      if (at(o, L, s) !== expected) ok = false;
+    }
+    // Bout de ligne : pas de contact en diagonale
+    if (ok && inA && idx === LA - 1) ok = !at(o, A.L - 1, s + dir) && !at(o, A.L + 1, s + dir);
+    if (ok && inB && idx === LB - 1) ok = !at(o, B.L - 1, s + dir) && !at(o, B.L + 1, s + dir);
+    clean.push(ok);
+  }
+
+  // Anneau fermé : si l'autre bout est fermé par un trait droit entre les deux lignes (même longueur), il peut
+  // rester en place pendant que les deux lignes s'échangent : le trait garde le même aspect
+  if (LA === LB && Mx >= 1) {
+    const sF = a0 + dir * Mx;
+    let cap = true;
+    for (let L = A.L + 1; L <= B.L - 1; L++) if (!at(o, L, sF)) cap = false;
+    if (cap) {
+      for (let L = A.L; L <= B.L; L++) if (at(o, L, sF + dir)) cap = false;
+      if (at(o, A.L - 1, sF) || at(o, B.L + 1, sF)) cap = false;
+    }
+    if (cap) clean[Mx] = true;
+  }
+
+  // Meilleur tronçon propre : un nombre impair de croisements exige que les deux lignes finissent libres
+  let best = null;
+  let i = 1;
+  while (i <= Mx) {
+    if (!clean[i]) { i++; continue; }
+    const lo = i;
+    while (i + 1 <= Mx && clean[i + 1]) i++;
+    const hi = i;
+    i++;
+    const toEnd = hi === Mx;
+    const aMin = Math.max(1, lo - 1);
+    const E = toEnd ? hi : hi + 1;
+    const span = E - aMin;
+    if (span < steps) continue;
+    const cMax = Math.floor((span + 1) / (steps + 1));
+    let c = Math.min(cMax, Math.max(1, Math.floor(span / (minLen - 1))));
+    if (!toEnd && c % 2) c--;
+    if (c === 0 && !toEnd && cMax >= 2) c = 2;
+    if (c < 1) continue;
+    if (!best || c > best.c || (c === best.c && span > best.span)) best = { c: c, aMin: aMin, E: E, span: span };
+  }
+  if (!best) return null;
+
+  const ats = [];
+  for (let ci = 0; ci < best.c; ci++) {
+    let a = Math.round(best.aMin + (ci + 0.5) * best.span / best.c - steps / 2);
+    const lowB = ci ? ats[ci - 1] + steps + 1 : best.aMin;
+    const highB = best.E - steps - (best.c - 1 - ci) * (steps + 1);
+    a = Math.max(lowB, Math.min(highB, a));
+    ats.push(a);
+  }
+  // 0 = côté d'origine, 1 = côté opposé, entre les deux pendant le croisement
+  const side = idx => {
+    let value = 0;
+    for (const a of ats) {
+      if (idx <= a) return value;
+      if (idx >= a + steps) { value = 1 - value; continue; }
+      const t = (idx - a) / steps;
+      return value ? 1 - t : t;
+    }
+    return value;
+  };
+  const D = B.L - A.L;
+  const moves = [];
+  for (let idx = 1; idx <= LA - 1; idx++) {
+    const f = side(idx);
+    if (f) moves.push([cellIdx(o, A.L, a0 + dir * idx), o === 'h' ? 0 : D * f, o === 'h' ? D * f : 0]);
+  }
+  for (let idx = 1; idx <= LB - 1; idx++) {
+    const f = side(idx);
+    if (f) moves.push([cellIdx(o, B.L, a0 + dir * idx), o === 'h' ? 0 : -D * f, o === 'h' ? -D * f : 0]);
+  }
+  if (!moves.length) return null;
+
+  // Centre du nœud (en carreaux, décimales possibles)
+  const sMid = a0 + dir * (ats[0] + ats[ats.length - 1] + steps) / 2;
+  const lMid = (A.L + B.L) / 2;
+  const cx = o === 'h' ? sMid : lMid;
+  const cy = o === 'h' ? lMid : sMid;
+  return {
+    key: o + Math.round(cx * 2) + '_' + Math.round(cy * 2),
+    cx: cx,
+    cy: cy,
+    count: best.c,
+    span: best.span,
+    runA: A.id,
+    runB: B.id,
+    moves: moves,
+    on: true
+  };
+}
+
+// Nœuds de la grille actuelle, avec leur état (actif ou annulé)
+function ornKnotsNow() {
+  const off = new Set(ornOffList());
+  const knots = ornDetect(ornSourceCells(), inkOptions.ornMin || 7);
+  knots.forEach(k => { k.on = !off.has(k.key); });
+  return knots;
+}
+
+// Décalage (en carreaux) de chaque carreau touché par un nœud actif, copies du bouton 4 comprises
+function ornShiftsFor() {
+  const map = new Map();
+  ornKnotsNow().forEach(k => {
+    if (!k.on) return;
+    k.moves.forEach(m => map.set(m[0], [m[1], m[2]]));
+  });
+  if (map.size && four.on) {
+    const extra = [];
+    map.forEach((sh, idx) => {
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      for (let k = 1; k <= 3; k++) {
+        const p = fourRotate(c, r, ruler.col, ruler.row, k);
+        if (p[0] < 0 || p[1] < 0 || p[0] >= cols || p[1] >= rows) continue;
+        const q = fourRotate(c + sh[0], r + sh[1], ruler.col, ruler.row, k);
+        extra.push([p[1] * cols + p[0], [q[0] - p[0], q[1] - p[1]]]);
+      }
+    });
+    extra.forEach(e => { if (!map.has(e[0])) map.set(e[0], e[1]); });
+  }
+  return map;
+}
+
+// ----- Application au rendu -----
+// Pendant la fabrication des données d'animation (une fois le plan de tracé établi), les carreaux d'un nœud
+// sont lus à leur position décalée : Play, Spécial et les exports reçoivent le dessin croisé.
+let ornShift = null;
+let ornBuilding = false;
+let ornPlanDepth = 0;
+let ornPlanSeen = false;
+
+const ornCoordsBase = getCoords;
+getCoords = function (idx) {
+  const c = ornCoordsBase(idx);
+  if (!ornShift || ornPlanDepth || !ornPlanSeen) return c;
+  const s = ornShift.get(idx);
+  return s ? { row: c.row + s[1], col: c.col + s[0] } : c;
+};
+
+const ornPlanBase = buildInkPlan;
+buildInkPlan = function () {
+  if (!ornBuilding) return ornPlanBase.apply(this, arguments);
+  ornPlanDepth++;
+  try {
+    return ornPlanBase.apply(this, arguments);
+  } finally {
+    ornPlanDepth--;
+    ornPlanSeen = true;
+  }
+};
+
+function ornBuilt(fn, self, args) {
+  if (!inkOptions.ornOn) return fn.apply(self, args);
+  let shifts = null;
+  try { shifts = ornShiftsFor(); } catch (e) { shifts = null; }
+  if (!shifts || !shifts.size) return fn.apply(self, args);
+  ornShift = shifts;
+  ornBuilding = true;
+  ornPlanDepth = 0;
+  ornPlanSeen = false;
+  try {
+    return fn.apply(self, args);
+  } finally {
+    ornBuilding = false;
+    ornShift = null;
+    ornPlanSeen = false;
+  }
 }
 
 const ornBuildSignatureBase = buildSignatureData;
 buildSignatureData = function () {
-  return ornamentApply(ornBuildSignatureBase.apply(this, arguments));
+  return ornBuilt(ornBuildSignatureBase, this, arguments);
 };
 const ornSpecialBuildBase = specialBuildData;
 specialBuildData = function () {
-  return ornamentApply(ornSpecialBuildBase.apply(this, arguments));
+  return ornBuilt(ornSpecialBuildBase, this, arguments);
 };
+
+// ----- Carreaux d'action : un par nœud, au centre, sur la grille seulement (jamais dans l'aperçu ni les exports) -----
+const ornLayer = document.createElement('div');
+ornLayer.className = 'orn-layer';
+ornLayer.hidden = true;
+gridEl.appendChild(ornLayer);
+let ornRaf = 0;
+
+function ornRefresh() {
+  if (ornRaf) return;
+  ornRaf = requestAnimationFrame(() => {
+    ornRaf = 0;
+    try { ornDrawTiles(); } catch (e) { ornLayer.hidden = true; }
+  });
+}
+
+function ornDrawTiles() {
+  ornLayer.textContent = '';
+  if (!inkOptions.ornOn) { ornLayer.hidden = true; return; }
+  const knots = ornKnotsNow();
+  ornLayer.hidden = !knots.length;
+  if (!knots.length) return;
+  const geo = rulerGeo();
+  knots.forEach(k => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'orn-knot' + (k.on ? ' on' : '');
+    btn.setAttribute('aria-label', k.on ? 'Annuler ce nœud' : 'Activer ce nœud');
+    btn.style.left = (geo.x0 + k.cx * geo.px) + 'px';
+    btn.style.top = (geo.y0 + k.cy * geo.py) + 'px';
+    btn.style.width = geo.w + 'px';
+    btn.style.height = geo.h + 'px';
+    btn.innerHTML = k.on
+      ? '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2L8 8M8 2L2 8"></path></svg>'
+      : '<svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 2V8M2 5H8"></path></svg>';
+    // Le carreau d'action ne bouge pas la grille et ne pose aucun carreau
+    btn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+    });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const nowOn = ornOffToggle(k.key);
+      showToast(nowOn ? 'Nœud activé' : 'Nœud annulé');
+      if (navigator.vibrate) navigator.vibrate(10);
+      ornDrawTiles();
+    });
+    ornLayer.appendChild(btn);
+  });
+}
+
+// Les carreaux d'action suivent la grille (ajout, gomme, déplacement, annuler, changement de projet…)
+const ornRenderGridBase = renderGrid;
+renderGrid = function () {
+  const result = ornRenderGridBase.apply(this, arguments);
+  ornRefresh();
+  return result;
+};
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(ornRefresh).observe(gridEl);
+window.addEventListener('resize', ornRefresh);
 
 ornToggle.addEventListener('change', () => {
   inkOptions.ornOn = ornToggle.checked;
@@ -11352,6 +11550,61 @@ input,textarea,[contenteditable="true"]{
   background: linear-gradient(135deg, #d4a017, #ff8c00);
   border-color: transparent;
   color: #1a1205;
+}
+/* Carreau d'action au centre de chaque nœud : visible sur la grille seulement */
+.orn-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  overflow: visible;
+}
+.orn-layer[hidden] {
+  display: none;
+}
+.orn-knot {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 28%;
+  border: 1px solid #ffffff;
+  background: linear-gradient(135deg, #a855f7, #6d28d9);
+  box-shadow: 0 0 5px rgba(168, 85, 247, 0.9);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+}
+.orn-knot::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.orn-knot svg {
+  width: 80%;
+  height: 80%;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.orn-knot:not(.on) {
+  background: #27272a;
+  border: 1px dashed #a78bfa;
+  box-shadow: none;
+}
+.orn-knot:not(.on) svg {
+  stroke: #a78bfa;
+}
+.grid.is-playing .orn-layer,
+.grid-viewport.is-fullscreen .orn-layer {
+  display: none;
 }
 /* Finition haute qualité : boutons en relief, ombres douces, lisibilité, retour visuel au toucher */
 body {
