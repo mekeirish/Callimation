@@ -2017,7 +2017,7 @@
   <label class="options-row" for="ornToggle">
     <span class="options-text">
       <span class="options-label">Nœud artistique</span>
-      <span class="options-hint">Deux lignes parallèles reliées en haut ou en bas s'entrecroisent une fois à l'intérieur, comme un nœud (rendu seulement, tes carreaux ne changent pas). Sur la grille, un carreau bleu marque le centre de chaque nœud : touche-le pour l'annuler ou le réactiver, glisse-le pour le déplacer. Le bouton Nœud pose un centre à la main.</span>
+      <span class="options-hint">Deux lignes parallèles, reliées ou non, s'entrecroisent à l'intérieur comme un nœud (rendu seulement, tes carreaux ne changent pas). Sur la grille, un carreau bleu marque le centre de chaque nœud : touche-le pour l'annuler ou le réactiver, glisse-le pour le déplacer. Le bouton Nœud pose autant de centres que tu veux.</span>
     </span>
     <span class="switch">
       <input type="checkbox" id="ornToggle">
@@ -2028,7 +2028,7 @@
     <label class="options-row" for="ornAutoToggle">
       <span class="options-text">
         <span class="options-label">Nœuds automatiques</span>
-        <span class="options-hint">Un nœud est proposé sur chaque paire de longues lignes. Désactivé : seuls les nœuds posés avec le bouton Nœud s'appliquent.</span>
+        <span class="options-hint">Un nœud est proposé sur chaque paire de longues lignes côte à côte, collées ou non. Désactivé : seuls les nœuds posés avec le bouton Nœud s'appliquent.</span>
       </span>
       <span class="switch">
         <input type="checkbox" id="ornAutoToggle">
@@ -7396,7 +7396,7 @@ txtInput.addEventListener('keydown', (e) => {
 });
 textSyncUi();
 textBuild();
-// ===== Ornement : deux lignes parallèles reliées à une extrémité s'entrecroisent une fois (nœud) au rendu =====
+// ===== Ornement : deux lignes parallèles (reliées ou non) s'entrecroisent (nœud) au rendu =====
 // Un nœud a un centre posé sur un carreau (carré bleu) : détecté automatiquement, ou posé avec le bouton Nœud,
 // et déplaçable à la main le long des deux lignes.
 // La détection se fait sur la grille (lignes de carreaux alignés). Seul le rendu change : Play, Spécial et tous
@@ -7476,156 +7476,91 @@ function ornCtx(cells) {
     while (at(o, L, e + 1)) e++;
     return { o: o, L: L, s: a, e: e };
   };
-  // Chemin court entre les deux carreaux d'extrémité, sans passer à l'intérieur des deux lignes
-  const linked = (o, A, B, a0, steps) => {
-    const key = (L, s) => L * 1000 + s;
-    const blocked = new Set();
-    for (let s = A.s; s <= A.e; s++) if (s !== a0) blocked.add(key(A.L, s));
-    for (let s = B.s; s <= B.e; s++) if (s !== a0) blocked.add(key(B.L, s));
-    const goal = key(B.L, a0);
-    const seen = new Set([key(A.L, a0)]);
-    let frontier = [[A.L, a0]];
-    for (let hop = 0; hop < steps + 2; hop++) {
-      const next = [];
-      for (const p of frontier) {
-        for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nL = p[0] + d[0];
-          const ns = p[1] + d[1];
-          if (!at(o, nL, ns)) continue;
-          const k = key(nL, ns);
-          if (k === goal) return true;
-          if (seen.has(k) || blocked.has(k)) continue;
-          seen.add(k);
-          next.push([nL, ns]);
-        }
-      }
-      frontier = next;
-    }
-    return false;
-  };
-  return { at: at, cellIdx: cellIdx, runAt: runAt, linked: linked };
+  return { at: at, cellIdx: cellIdx, runAt: runAt };
 }
 
-// Deux lignes A (au-dessus) et B (à 2 ou 3 carreaux), reliées à l'extrémité 'low' ou 'high' : où peut-on croiser ?
-function ornPairInfo(ctx, A, B, steps, end) {
+function ornPairKey(A, B) {
+  return A.o + '|' + A.L + '|' + A.s + '|' + B.L + '|' + B.s;
+}
+
+// Deux lignes A et B (B à 2 ou 3 carreaux de A, reliées ou non) : quelles positions le long des lignes sont libres
+// de tout autre dessin, autour des deux lignes et entre elles ?
+function ornPairInfo(ctx, A, B) {
   const at = ctx.at;
   const o = A.o;
-  const dir = end === 'low' ? 1 : -1;
-  const a0 = end === 'low' ? A.s : A.e;
-  const b0 = end === 'low' ? B.s : B.e;
-  if (a0 !== b0) return null;
-  const LA = A.e - A.s + 1;
-  const LB = B.e - B.s + 1;
-  if (!ctx.linked(o, A, B, a0, steps)) return null;
-  const Mx = Math.max(LA, LB) - 1;
-
-  // Chaque position le long des lignes est-elle libre de tout autre dessin (autour des deux lignes et entre elles) ?
-  const clean = [false];
-  for (let idx = 1; idx <= Mx; idx++) {
-    const s = a0 + dir * idx;
-    const inA = idx <= LA - 1;
-    const inB = idx <= LB - 1;
+  const steps = B.L - A.L;
+  const lo = Math.max(A.s, B.s);
+  const hi = Math.min(A.e, B.e);
+  if (lo > hi) return null;
+  const sMin = Math.min(A.s, B.s);
+  const sMax = Math.max(A.e, B.e);
+  const clean = new Map();
+  for (let s = sMin; s <= sMax; s++) {
+    const inA = s >= A.s && s <= A.e;
+    const inB = s >= B.s && s <= B.e;
     let ok = true;
     for (let L = A.L - 1; L <= B.L + 1 && ok; L++) {
       const expected = (L === A.L && inA) || (L === B.L && inB);
       if (at(o, L, s) !== expected) ok = false;
     }
     // Bout de ligne : pas de contact en diagonale
-    if (ok && inA && idx === LA - 1) ok = !at(o, A.L - 1, s + dir) && !at(o, A.L + 1, s + dir);
-    if (ok && inB && idx === LB - 1) ok = !at(o, B.L - 1, s + dir) && !at(o, B.L + 1, s + dir);
-    clean.push(ok);
+    if (ok && inA && s === A.s) ok = !at(o, A.L - 1, s - 1) && !at(o, A.L + 1, s - 1);
+    if (ok && inA && s === A.e) ok = !at(o, A.L - 1, s + 1) && !at(o, A.L + 1, s + 1);
+    if (ok && inB && s === B.s) ok = !at(o, B.L - 1, s - 1) && !at(o, B.L + 1, s - 1);
+    if (ok && inB && s === B.e) ok = !at(o, B.L - 1, s + 1) && !at(o, B.L + 1, s + 1);
+    clean.set(s, ok);
   }
-  // Anneau fermé : un trait droit entre les deux lignes (même longueur) peut rester en place pendant qu'elles s'échangent
-  if (LA === LB && Mx >= 1) {
-    const sF = a0 + dir * Mx;
+  // Extrémité fermée par un trait droit entre les deux lignes : ce trait garde le même aspect quand elles s'échangent
+  [[A.s, B.s, -1], [A.e, B.e, 1]].forEach(end => {
+    if (end[0] !== end[1]) return;
+    const sc = end[0];
     let cap = true;
-    for (let L = A.L + 1; L <= B.L - 1; L++) if (!at(o, L, sF)) cap = false;
-    if (cap) {
-      for (let L = A.L; L <= B.L; L++) if (at(o, L, sF + dir)) cap = false;
-      if (at(o, A.L - 1, sF) || at(o, B.L + 1, sF)) cap = false;
-    }
-    if (cap) clean[Mx] = true;
-  }
-  // Le côté relié est-il un trait droit ? Alors il peut aussi s'échanger : le croisement tourne ce côté-là
-  let straight = true;
-  for (let L = A.L + 1; L <= B.L - 1; L++) if (!at(o, L, a0)) straight = false;
-  let clean0 = false;
-  if (straight) {
-    clean0 = !at(o, A.L - 1, a0) && !at(o, B.L + 1, a0);
-    for (let L = A.L; L <= B.L; L++) if (at(o, L, a0 - dir)) clean0 = false;
-  }
-  return { o: o, A: A, B: B, steps: steps, dir: dir, a0: a0, LA: LA, LB: LB, minL: Math.min(LA, LB), Mx: Mx, clean: clean, clean0: clean0, cellIdx: ctx.cellIdx };
+    for (let L = A.L + 1; L <= B.L - 1; L++) if (!at(o, L, sc)) cap = false;
+    if (!cap) return;
+    for (let L = A.L - 1; L <= B.L + 1; L++) if (at(o, L, sc + end[2])) cap = false;
+    if (at(o, A.L - 1, sc) || at(o, B.L + 1, sc)) cap = false;
+    if (cap) clean.set(sc, true);
+  });
+  return { o: o, A: A, B: B, steps: steps, lo: lo, hi: hi, sMin: sMin, sMax: sMax, clean: clean, cellIdx: ctx.cellIdx, key: ornPairKey(A, B) };
 }
 
-// Un seul croisement dont le début est à la position `a` le long des lignes.
-// mode 'cap' : le côté relié s'échange (le bout opposé n'est pas touché, il peut continuer vers d'autres formes)
-// mode 'far' : le côté libre s'échange (les deux lignes doivent finir libres)
-function ornWindow(info, a, mode) {
+// Croisements dont les débuts (le long des lignes) sont ws, triés. Les deux lignes s'échangent d'un croisement à l'autre ;
+// le côté échangé est celui dont tous les carreaux sont libres (un bout relié ou fermé par un trait droit reste en place).
+function ornSolve(info, ws) {
   const steps = info.steps;
-  if (a < 0 || a + steps > info.minL - 1) return null;
-  let side;
-  if (mode === 'cap') {
-    if (!info.clean0) return null;
-    for (let idx = 1; idx <= a + steps - 1; idx++) if (!info.clean[idx]) return null;
-    side = idx => (idx <= a ? 1 : idx >= a + steps ? 0 : 1 - (idx - a) / steps);
-  } else {
-    if (a < 1) return null;
-    for (let idx = a + 1; idx <= info.Mx; idx++) if (!info.clean[idx]) return null;
-    side = idx => (idx <= a ? 0 : idx >= a + steps ? 1 : (idx - a) / steps);
+  if (!ws.length) return null;
+  for (let i = 0; i < ws.length; i++) {
+    if (ws[i] < info.lo || ws[i] + steps > info.hi) return null;
+    if (i && ws[i] < ws[i - 1] + steps + 1) return null;
   }
-  const o = info.o;
   const D = info.B.L - info.A.L;
-  const moves = [];
-  for (let idx = 0; idx <= info.LA - 1; idx++) {
-    const f = side(idx);
-    if (f) moves.push([info.cellIdx(o, info.A.L, info.a0 + info.dir * idx), o === 'h' ? 0 : D * f, o === 'h' ? D * f : 0]);
-  }
-  for (let idx = 0; idx <= info.LB - 1; idx++) {
-    const f = side(idx);
-    if (f) moves.push([info.cellIdx(o, info.B.L, info.a0 + info.dir * idx), o === 'h' ? 0 : -D * f, o === 'h' ? -D * f : 0]);
-  }
-  if (!moves.length) return null;
-  return { moves: moves, size: mode === 'cap' ? a + steps : info.Mx - a };
-}
-
-function ornRunStarts(info) {
-  return [info.cellIdx(info.o, info.A.L, info.A.s), info.cellIdx(info.o, info.B.L, info.B.s)];
-}
-
-// Nœud automatique d'une paire de lignes : un croisement au milieu
-function ornAutoKnot(info) {
-  const steps = info.steps;
-  const mid = info.Mx / 2 - steps / 2;
-  let a = 0;
-  let w = null;
-  // Côté relié d'abord (le plus sûr), sinon côté libre
-  let H = 0;
-  while (H + 1 <= info.Mx && info.clean[H + 1]) H++;
-  const maxCap = Math.min(H - steps + 1, info.minL - 1 - steps);
-  if (info.clean0 && maxCap >= 0) {
-    a = Math.max(0, Math.min(maxCap, Math.round(mid)));
-    w = ornWindow(info, a, 'cap');
-  }
-  if (!w) {
-    let F = info.Mx + 1;
-    while (F - 1 >= 1 && info.clean[F - 1]) F--;
-    const minFar = Math.max(1, F - 1);
-    const maxFar = info.minL - 1 - steps;
-    if (maxFar >= minFar) {
-      a = Math.max(minFar, Math.min(maxFar, Math.round(mid)));
-      w = ornWindow(info, a, 'far');
+  let best = null;
+  [0, 1].forEach(v0 => {
+    const side = s => {
+      let value = v0;
+      for (const w of ws) {
+        if (s <= w) return value;
+        if (s >= w + steps) { value = 1 - value; continue; }
+        const t = (s - w) / steps;
+        return value ? 1 - t : t;
+      }
+      return value;
+    };
+    const moves = [];
+    for (let s = info.sMin; s <= info.sMax; s++) {
+      const f = side(s);
+      if (!f) continue;
+      if (!info.clean.get(s)) return;
+      if (s >= info.A.s && s <= info.A.e) moves.push([info.cellIdx(info.o, info.A.L, s), info.o === 'h' ? 0 : D * f, info.o === 'h' ? D * f : 0]);
+      if (s >= info.B.s && s <= info.B.e) moves.push([info.cellIdx(info.o, info.B.L, s), info.o === 'h' ? 0 : -D * f, info.o === 'h' ? -D * f : 0]);
     }
-  }
-  if (!w) return null;
-  const sMid = info.a0 + info.dir * (a + steps / 2);
-  const lMid = (info.A.L + info.B.L) / 2;
-  const col = Math.floor(info.o === 'h' ? sMid : lMid);
-  const row = Math.floor(info.o === 'h' ? lMid : sMid);
-  return { key: info.o + col + '_' + row, cx: col, cy: row, span: info.Mx, moves: w.moves, starts: ornRunStarts(info) };
+    if (moves.length && (!best || moves.length < best.length)) best = moves;
+  });
+  return best;
 }
 
-// Tous les nœuds automatiques : les lignes d'au moins minLen carreaux, deux par deux
-function ornDetectAuto(ctx, minLen) {
+// Tous les nœuds automatiques : un par paire de lignes d'au moins minLen carreaux, au milieu de leur partie commune
+function ornDetectAuto(ctx, minLen, infoOf) {
   const runs = [];
   const byLine = new Map();
   ['h', 'v'].forEach(o => {
@@ -7652,16 +7587,26 @@ function ornDetectAuto(ctx, minLen) {
   runs.forEach(A => {
     [2, 3].forEach(steps => {
       (byLine.get(A.o + (A.L + steps)) || []).forEach(B => {
-        if (Math.max(A.s, B.s) > Math.min(A.e, B.e)) return;
-        ['low', 'high'].forEach(end => {
-          const info = ornPairInfo(ctx, A, B, steps, end);
-          const knot = info && ornAutoKnot(info);
-          if (knot) { knot.runA = A.id; knot.runB = B.id; candidates.push(knot); }
-        });
+        const info = infoOf(A, B);
+        if (!info || info.hi - info.lo + 1 < minLen - 1) return;
+        const mid = Math.round((info.lo + info.hi) / 2 - steps / 2);
+        for (let d = 0; d <= info.hi - info.lo; d++) {
+          const tries = d ? [mid + d, mid - d] : [mid];
+          for (const w of tries) {
+            const moves = ornSolve(info, [w]);
+            if (!moves) continue;
+            const sMid = Math.floor(w + steps / 2);
+            const lMid = Math.floor(A.L + steps / 2);
+            const col = info.o === 'h' ? sMid : lMid;
+            const row = info.o === 'h' ? lMid : sMid;
+            candidates.push({ key: info.o + col + '_' + row, cell: row * cols + col, cx: col, cy: row, span: info.hi - info.lo, moves: moves, pair: info.key, runA: A.id, runB: B.id });
+            return;
+          }
+        }
       });
     });
   });
-  // Les plus longues d'abord ; une ligne ne sert qu'à un seul nœud
+  // Les plus longues d'abord ; une ligne ne sert qu'à un seul nœud automatique
   candidates.sort((x, y) => (y.span - x.span) || (x.key < y.key ? -1 : 1));
   const usedRuns = new Set();
   const out = [];
@@ -7674,70 +7619,99 @@ function ornDetectAuto(ctx, minLen) {
   return out;
 }
 
-// Nœud centré sur un carreau précis (posé à la main ou déplacé) : il faut deux lignes de part et d'autre
-function ornKnotAtCell(ctx, col, row) {
+// Les deux lignes de part et d'autre d'un carreau vide, et où commencer le croisement pour que ce carreau en soit le centre
+function ornGeom(ctx, col, row, infoOf) {
   if (ctx.at('h', row, col)) return null;
-  let best = null;
-  ['h', 'v'].forEach(o => {
+  for (const o of ['h', 'v']) {
     const L = o === 'h' ? row : col;
     const s = o === 'h' ? col : row;
-    [[1, 1], [1, 2], [2, 1]].forEach(ab => {
+    for (const ab of [[1, 1], [1, 2], [2, 1]]) {
       const A = ctx.runAt(o, L - ab[0], s);
       const B = ctx.runAt(o, L + ab[1], s);
-      if (!A || !B) return;
-      const steps = ab[0] + ab[1];
-      for (let g = A.L + 1; g < B.L; g++) if (ctx.at(o, g, s)) return;
-      ['low', 'high'].forEach(end => {
-        const info = ornPairInfo(ctx, A, B, steps, end);
-        if (!info) return;
-        const idxC = Math.abs(s - info.a0);
-        const a0w = idxC - 1;
-        [0, -1, 1].forEach(shift => {
-          ['cap', 'far'].forEach(mode => {
-            const w = ornWindow(info, a0w + shift, mode);
-            if (!w) return;
-            const score = Math.abs(shift) * 100 + w.size;
-            if (!best || score < best.score) best = { score: score, moves: w.moves, starts: ornRunStarts(info) };
-          });
-        });
-      });
-    });
-  });
-  return best;
+      if (!A || !B) continue;
+      let free = true;
+      for (let g = A.L + 1; g < B.L; g++) if (ctx.at(o, g, s)) free = false;
+      if (!free) continue;
+      const info = infoOf(A, B);
+      if (info) return { info: info, w0: s - 1 };
+    }
+  }
+  return null;
 }
 
-// Nœuds de la grille actuelle : automatiques + posés à la main, avec leur état (actif, annulé, sans lignes autour)
+// Nœuds de la grille actuelle : automatiques + posés à la main (plusieurs par paire de lignes possibles),
+// avec leur état (actif, annulé, sans lignes autour). Un croisement n'est gardé que si toute la structure reste propre.
 function ornKnotsNow() {
   const st = ornStateGet();
   const off = new Set(st.off);
   const ctx = ornCtx(ornSourceCells());
-  const out = [];
-  const moved = new Set();
-  const claimed = new Set();
-  const conflict = k => k.moves.some(m => moved.has(m[0])) || k.starts.some(c => claimed.has(c));
-  const take = k => { k.moves.forEach(m => moved.add(m[0])); k.starts.forEach(c => claimed.add(c)); };
-  const record = (key, kind, cell, knot) => {
-    const r = { key: key, kind: kind, cx: cell % cols, cy: Math.floor(cell / cols), cell: cell, valid: !!knot, moves: knot ? knot.moves : [], starts: knot ? knot.starts : [] };
-    if (r.valid && conflict(r)) { r.valid = false; r.moves = []; r.starts = []; }
-    if (r.valid) take(r);
-    r.on = r.valid && !off.has(key);
-    out.push(r);
+  const infos = new Map();
+  const infoOf = (A, B) => {
+    const k = ornPairKey(A, B);
+    if (!infos.has(k)) infos.set(k, ornPairInfo(ctx, A, B));
+    return infos.get(k);
   };
-  // 1. Repères posés avec le bouton Nœud, puis nœuds automatiques déplacés à la main
-  st.marks.forEach(cell => record('m' + cell, 'mark', cell, ornKnotAtCell(ctx, cell % cols, Math.floor(cell / cols))));
-  const autos = inkOptions.ornAuto === false ? [] : ornDetectAuto(ctx, inkOptions.ornMin || 7);
+  const autos = inkOptions.ornAuto === false ? [] : ornDetectAuto(ctx, inkOptions.ornMin || 7, infoOf);
   const autoKeys = new Set(autos.map(a => a.key));
+
+  // Nœuds posés à la main, et nœuds automatiques déplacés à la main
+  const recs = [];
+  st.marks.forEach(cell => recs.push({ key: 'm' + cell, kind: 'mark', cell: cell }));
   Object.keys(st.moved).forEach(key => {
-    const cell = st.moved[key];
-    if (!autoKeys.has(key) || !Number.isInteger(cell)) return;
-    record(key, 'auto', cell, ornKnotAtCell(ctx, cell % cols, Math.floor(cell / cols)));
+    if (autoKeys.has(key) && Number.isInteger(st.moved[key])) recs.push({ key: key, kind: 'auto', cell: st.moved[key] });
   });
-  // 2. Nœuds automatiques restants
+  const groupsByPair = new Map();
+  recs.forEach(r => {
+    r.cx = r.cell % cols;
+    r.cy = Math.floor(r.cell / cols);
+    r.valid = false;
+    r.on = false;
+    r.moves = [];
+    const g = ornGeom(ctx, r.cx, r.cy, infoOf);
+    if (!g) return;
+    let grp = groupsByPair.get(g.info.key);
+    if (!grp) { grp = { info: g.info, items: [], moves: [] }; groupsByPair.set(g.info.key, grp); }
+    grp.items.push({ rec: r, w0: g.w0, w: null });
+  });
+
+  const moved = new Set();
+  groupsByPair.forEach(grp => {
+    // Chaque croisement est accepté seulement s'il laisse la structure propre avec les précédents
+    const accepted = [];
+    grp.items.forEach(it => {
+      for (const shift of [0, -1, 1]) {
+        const ws = accepted.map(x => x.w).concat([it.w0 + shift]).sort((x, y) => x - y);
+        if (ornSolve(grp.info, ws)) { it.w = it.w0 + shift; accepted.push(it); it.rec.valid = true; return; }
+      }
+    });
+    if (!accepted.length) return;
+    const onItems = accepted.filter(it => !off.has(it.rec.key));
+    let moves = onItems.length ? ornSolve(grp.info, onItems.map(x => x.w).sort((x, y) => x - y)) : [];
+    let locked = false;
+    if (!moves) {
+      // Annuler ce croisement seul casserait la structure : il reste actif
+      moves = ornSolve(grp.info, accepted.map(x => x.w).sort((x, y) => x - y));
+      locked = true;
+    }
+    if (moves.some(m => moved.has(m[0]))) { accepted.forEach(it => { it.rec.valid = false; }); return; }
+    moves.forEach(m => moved.add(m[0]));
+    let carried = false;
+    accepted.forEach(it => {
+      it.rec.on = locked || !off.has(it.rec.key);
+      it.rec.locked = locked && off.has(it.rec.key);
+      if (it.rec.on && !carried) { it.rec.moves = moves; carried = true; }
+    });
+    grp.moves = moves;
+  });
+
+  // Nœuds automatiques restants (jamais sur des lignes déjà prises par un nœud posé à la main)
+  const out = recs.slice();
   autos.forEach(a => {
-    if (st.moved[a.key] !== undefined) return;
-    // Un nœud automatique ne double jamais un nœud posé à la main sur les mêmes lignes
-    if (conflict(a)) return;
-    record(a.key, 'auto', a.cy * cols + a.cx, a);
+    if (st.moved[a.key] !== undefined || groupsByPair.has(a.pair)) return;
+    if (a.moves.some(m => moved.has(m[0]))) return;
+    a.moves.forEach(m => moved.add(m[0]));
+    const on = !off.has(a.key);
+    out.push({ key: a.key, kind: 'auto', cell: a.cell, cx: a.cx, cy: a.cy, valid: true, on: on, moves: on ? a.moves : [] });
   });
   return out;
 }
@@ -7908,7 +7882,7 @@ function ornDrawTiles() {
 function ornTapKnot(k) {
   const st = ornStateGet();
   if (currentTool === 'knot') {
-    // Outil Nœud : toucher un carreau de nœud le retire (repère posé) ou l'annule (nœud automatique)
+    // Outil Nœud : toucher un carreau de nœud le retire (nœud posé) ou l'annule (nœud automatique)
     if (k.kind === 'mark') {
       st.marks = st.marks.filter(c => c !== k.cell);
       showToast('Nœud retiré');
@@ -7922,32 +7896,49 @@ function ornTapKnot(k) {
   } else {
     const at = st.off.indexOf(k.key);
     if (at >= 0) st.off.splice(at, 1); else st.off.push(k.key);
-    showToast(at >= 0 ? 'Nœud activé' : 'Nœud annulé');
+    ornStateSave(st);
+    const again = ornKnotsNow().find(x => x.key === k.key);
+    if (again && again.locked) {
+      // Sans ce croisement, la structure ne serait plus propre : on le garde
+      st.off = st.off.filter(key => key !== k.key);
+      showToast('Annuler ce nœud seul casserait la structure : retire-les ensemble');
+    } else {
+      showToast(at >= 0 ? 'Nœud activé' : 'Nœud annulé');
+    }
   }
   ornStateSave(st);
   if (navigator.vibrate) navigator.vibrate(10);
   ornDrawTiles();
 }
 
-// Déplace le centre d'un nœud : il doit retomber entre deux lignes
+// Enregistre un nouvel état si le nœud `key` y est valide, sinon remet l'ancien
+function ornTryState(next, key) {
+  const before = ornStateGet();
+  ornStateSave(next);
+  const rec = ornKnotsNow().find(x => x.key === key);
+  if (rec && rec.valid) return true;
+  ornStateSave(before);
+  return false;
+}
+
+// Déplace le centre d'un nœud : il doit retomber entre deux lignes, sans casser la structure
 function ornMoveKnot(k, col, row) {
-  const ctx = ornCtx(ornSourceCells());
   const cell = row * cols + col;
   if (cell !== k.cell) {
-    if (!ornKnotAtCell(ctx, col, row)) {
-      showToast('Place le nœud entre deux lignes parallèles reliées');
-      if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
-      ornDrawTiles();
-      return;
-    }
     const st = ornStateGet();
-    if (k.kind === 'mark') st.marks = st.marks.map(c => (c === k.cell ? cell : c));
-    else st.moved[k.key] = cell;
+    let key = k.key;
+    if (k.kind === 'mark') {
+      st.marks = st.marks.map(c => (c === k.cell ? cell : c));
+      key = 'm' + cell;
+    } else {
+      st.moved[k.key] = cell;
+    }
     // Un nœud déplacé est réactivé
-    st.off = st.off.filter(key => key !== k.key);
-    if (k.kind === 'mark') st.off = st.off.filter(key => key !== 'm' + cell);
-    ornStateSave(st);
-    if (navigator.vibrate) navigator.vibrate(15);
+    st.off = st.off.filter(x => x !== k.key && x !== key);
+    if (!ornTryState(st, key)) {
+      showToast('Place le nœud entre deux lignes parallèles, sans toucher un autre dessin');
+      if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
+    } else if (navigator.vibrate) navigator.vibrate(15);
   }
   ornDrawTiles();
 }
@@ -7984,15 +7975,14 @@ gridEl.addEventListener('click', (e) => {
     ornStateSave(st);
     showToast('Nœud retiré');
   } else {
-    const ctx = ornCtx(ornSourceCells());
-    if (!ornKnotAtCell(ctx, cell % cols, Math.floor(cell / cols))) {
-      showToast('Place le nœud entre deux lignes parallèles reliées');
+    // Plusieurs nœuds sont possibles, sur les mêmes lignes ou sur d'autres
+    st.marks.push(cell);
+    st.off = st.off.filter(key => key !== 'm' + cell);
+    if (!ornTryState(st, 'm' + cell)) {
+      showToast('Place le nœud entre deux lignes parallèles, sans toucher un autre dessin');
       if (navigator.vibrate) navigator.vibrate([20, 40, 20]);
       return;
     }
-    st.marks.push(cell);
-    st.off = st.off.filter(key => key !== 'm' + cell);
-    ornStateSave(st);
     showToast('Nœud posé');
   }
   if (navigator.vibrate) navigator.vibrate(15);
