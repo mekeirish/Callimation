@@ -1930,7 +1930,7 @@
       <label class="options-row" for="dotToggle">
         <span class="options-text">
           <span class="options-label">Sonorité des points</span>
-          <span class="options-hint">Goutte d'or sur un carreau seul</span>
+          <span class="options-hint">Tap profond et net sur un carreau seul</span>
         </span>
         <span class="switch">
           <input type="checkbox" id="dotToggle">
@@ -1940,7 +1940,7 @@
       <label class="options-row" for="strokeToggle">
         <span class="options-text">
           <span class="options-label">Sonorité des tracés</span>
-          <span class="options-hint">Nappe douce pendant les tracés continus</span>
+          <span class="options-hint">Faisceau fin et continu qui suit le trait</span>
         </span>
         <span class="switch">
           <input type="checkbox" id="strokeToggle">
@@ -4891,85 +4891,30 @@ function inkAudioRoute(node, send) {
   node.connect(sendGain);
   sendGain.connect(inkAudio.reverb);
 }
+// ===== Sons du tracé dans l'application (mode Spécial et essais dans Rendu) : les mêmes que ceux du moteur =====
+const forgeRuntime = signatureRuntimeFactory();
+let forgeLive = null;
 
-function inkSoundStroke(step, hold) {
-  if (!inkAudioInit()) return;
-  const ctx = inkAudio.ctx;
-  const now = ctx.currentTime;
-  const keep = typeof hold === 'number' ? hold : 0.3;
-
-  // Une seule note douce et grave, toujours la même : simple et jamais dérangeante
-  if (!inkAudio.soft) {
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.value = 220;
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 600;
-    lp.Q.value = 0.3;
-
-    const level = ctx.createGain();
-    level.gain.value = 0;
-
-    o.connect(lp);
-    lp.connect(level);
-    inkAudioRoute(level, 0.25);
-    o.start();
-
-    inkAudio.soft = { level: level };
+function forge() {
+  if (!inkAudioInit()) return null;
+  // Un export prête un autre contexte audio : les sons se rebranchent dessus
+  if (!forgeLive || forgeLive.ctx !== inkAudio.ctx) {
+    forgeLive = { ctx: inkAudio.ctx, kit: forgeRuntime.forgeKit(inkAudio.ctx, inkAudioRoute) };
   }
-
-  // Fondu d'entrée, son continu pendant le tracé, extinction douce
-  const level = inkAudio.soft.level.gain;
-  level.cancelScheduledValues(now);
-  level.setTargetAtTime(0.035, now, 0.08);
-  level.setTargetAtTime(0, now + keep, 0.2);
+  return forgeLive.kit;
 }
 
-function inkSoundDot() {
-  if (!inkAudioInit()) return;
-  const ctx = inkAudio.ctx;
-  const t = ctx.currentTime + 0.005;
-
-  // Saturation douce : ajoute des harmoniques pour que la basse s'entende même sur un téléphone
-  const shaper = ctx.createWaveShaper();
-  const curve = new Float32Array(1024);
-  for (let i = 0; i < curve.length; i++) {
-    const x = (i / (curve.length - 1)) * 2 - 1;
-    curve[i] = Math.tanh(x * 2.2);
+// Essai d'un tracé : le faisceau s'allume, passe un angle, puis s'éteint
+function forgeTryStroke() {
+  const kit = forge();
+  if (!kit) return;
+  kit.begin(0);
+  for (let i = 0; i < 9; i++) {
+    setTimeout(() => kit.step((i - 4) * 0.12, 0.16, i === 5, i === 8), 40 + i * 120);
   }
-  shaper.curve = curve;
-
-  // Grosse caisse : sinus dont la hauteur plonge vers le grave
-  const kick = ctx.createOscillator();
-  kick.type = 'sine';
-  kick.frequency.setValueAtTime(190, t);
-  kick.frequency.exponentialRampToValueAtTime(58, t + 0.22);
-  const kg = ctx.createGain();
-  kg.gain.setValueAtTime(0.0001, t);
-  kg.gain.exponentialRampToValueAtTime(0.8, t + 0.004);
-  kg.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
-  kick.connect(kg);
-  kg.connect(shaper);
-  inkAudioRoute(shaper, 0.08);
-  kick.start(t);
-  kick.stop(t + 0.6);
-
-  // Attaque sèche : très court impact de bruit grave
-  const click = ctx.createBufferSource();
-  click.buffer = inkAudio.noise;
-  const cf = ctx.createBiquadFilter();
-  cf.type = 'lowpass';
-  cf.frequency.value = 2500;
-  const cg = ctx.createGain();
-  cg.gain.setValueAtTime(0.25, t);
-  cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
-  click.connect(cf);
-  cf.connect(cg);
-  inkAudioRoute(cg, 0.05);
-  click.start(t, Math.random() * 1.5, 0.03);
 }
+
+
 
 
 const optionsBtn = document.getElementById('optionsBtn');
@@ -5021,20 +4966,19 @@ dotToggle.addEventListener('change', () => {
   inkOptions.dots = dotToggle.checked;
   saveOptions();
 
-  // Aperçu : une goutte
-  if (inkOptions.dots) inkSoundDot();
+  // Essai : un tap profond
+  if (inkOptions.dots) {
+    const kit = forge();
+    if (kit) kit.point(0);
+  }
 });
 
 strokeToggle.addEventListener('change', () => {
   inkOptions.strokes = strokeToggle.checked;
   saveOptions();
 
-  // Aperçu : un petit tracé
-  if (inkOptions.strokes) {
-    inkSoundStroke(0, 0.25);
-    setTimeout(() => inkSoundStroke(1, 0.25), 300);
-    setTimeout(() => inkSoundStroke(2, 0.25), 600);
-  }
+  // Essai : un petit tracé
+  if (inkOptions.strokes) forgeTryStroke();
 });
 
 // Le son doit être débloqué par un geste de l'utilisateur : le clic sur Play s'en charge
@@ -5131,7 +5075,251 @@ function signatureRuntimeFactory() {
     return { minX: minX, minY: minY, w: maxX - minX, h: maxY - minY };
   }
 
-  // Sons : goutte grave pour les points, note douce continue pour les tracés
+  // ===== Sons du tracé : fins et modernes, comme une révélation de logo. Tout est calculé ici (aucun fichier son) =====
+  // Un tracé = un seul faisceau continu qui glisse du début à la fin (jamais un son par carreau) ;
+  // un point = un tap profond et net. route(noeud, envoi) branche un son vers la sortie et la réverbération.
+  function forgeKit(ctx, route) {
+    var rate = ctx.sampleRate;
+    var seed = 20261;
+    function rnd() {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    }
+
+    // Souffle : bruit de 3 s, bouclé sans raccord audible
+    var noise = ctx.createBuffer(1, rate * 3, rate);
+    var nd = noise.getChannelData(0);
+    var over = Math.floor(rate * 0.1);
+    for (var i = 0; i < nd.length; i++) nd[i] = rnd() * 2 - 1;
+    for (var j = 0; j < over; j++) {
+      var mix = j / over;
+      nd[j] = nd[j] * Math.sqrt(mix) + (rnd() * 2 - 1) * Math.sqrt(1 - mix);
+    }
+
+    function gainNode(value) {
+      var g = ctx.createGain();
+      g.gain.value = value;
+      return g;
+    }
+    function filter(type, freq, q) {
+      var f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      return f;
+    }
+    function panner(pan) {
+      if (!ctx.createStereoPanner) return gainNode(1);
+      var p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-1, Math.min(1, pan || 0));
+      return p;
+    }
+    // Enveloppe d'un son bref : attaque, puis extinction naturelle
+    function shape(param, t, peak, attack, decay) {
+      param.setValueAtTime(0.0001, t);
+      param.exponentialRampToValueAtTime(peak, t + attack);
+      param.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    }
+    // Un sinus qui glisse d'une hauteur à une autre
+    function glide(out, t, f0, f1, slide, peak, attack, decay) {
+      var o = ctx.createOscillator();
+      var g = gainNode(0);
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + slide);
+      shape(g.gain, t, peak, attack, decay);
+      o.connect(g);
+      g.connect(out);
+      o.start(t);
+      o.stop(t + attack + decay + 0.02);
+    }
+    function puff(out, t, type, freq, q, peak, attack, decay) {
+      var s = ctx.createBufferSource();
+      s.buffer = noise;
+      s.loop = true;
+      var f = filter(type, freq, q);
+      var g = gainNode(0);
+      shape(g.gain, t, peak, attack, decay);
+      s.connect(f);
+      f.connect(g);
+      g.connect(out);
+      s.start(t, rnd() * 2);
+      s.stop(t + attack + decay + 0.02);
+      return f;
+    }
+
+    // ----- Le faisceau : créé une fois, il s'allume et s'éteint avec les tracés -----
+    var beam = null;
+    var lit = false;
+    var tune = 700;
+    var lastPoint = -9;
+
+    function makeBeam() {
+      var out = panner(0);
+      var level = gainNode(0);
+      // Fil lumineux : deux ondes très proches, amincies par un filtre étroit
+      var a = ctx.createOscillator();
+      var b = ctx.createOscillator();
+      a.type = 'sawtooth';
+      b.type = 'sawtooth';
+      b.detune.value = 9;
+      var thin = filter('bandpass', 2600, 2.2);
+      var wire = gainNode(0.3);
+      a.connect(thin);
+      b.connect(thin);
+      thin.connect(wire);
+      wire.connect(level);
+      // Scintillement léger et rapide
+      var flicker = ctx.createOscillator();
+      var depth = gainNode(0.07);
+      flicker.frequency.value = 23;
+      flicker.connect(depth);
+      depth.connect(wire.gain);
+      // Air : le souffle fin qui entoure le fil
+      var air = ctx.createBufferSource();
+      air.buffer = noise;
+      air.loop = true;
+      var band = filter('bandpass', 5600, 3.2);
+      var airGain = gainNode(0.26);
+      air.connect(band);
+      band.connect(airGain);
+      airGain.connect(level);
+      level.connect(out);
+      route(out, 0.3);
+      [a, b, flicker, air].forEach(function (n) { n.start(); });
+      return { gain: level.gain, tones: [a.frequency, b.frequency], thin: thin.frequency, band: band.frequency, pan: out.pan || null };
+    }
+    function aim(freq, at, time) {
+      beam.tones.forEach(function (p) { p.setTargetAtTime(freq, at, time); });
+      beam.thin.setTargetAtTime(freq * 3.6, at, time);
+    }
+
+    function ignite(pan) {
+      var now = ctx.currentTime;
+      beam = beam || makeBeam();
+      lit = true;
+      tune = 560 + rnd() * 160;
+      beam.gain.cancelScheduledValues(now);
+      beam.tones.concat([beam.thin, beam.band]).forEach(function (p) { p.cancelScheduledValues(now); });
+      if (beam.pan) beam.pan.setTargetAtTime(pan || 0, now, 0.01);
+      // Allumage : la hauteur tombe vite sur le fil, puis monte doucement pendant tout le tracé
+      beam.tones.forEach(function (p) { p.setValueAtTime(tune * 2.6, now); });
+      beam.thin.setValueAtTime(7000, now);
+      aim(tune, now, 0.035);
+      aim(tune * 1.7, now + 0.2, 2.6);
+      beam.band.setTargetAtTime(5600, now, 0.05);
+      beam.gain.setTargetAtTime(0.62, now, 0.02);
+    }
+
+    return {
+      // Point : tap profond ; un corps médium le rend présent même sur un haut-parleur de téléphone
+      point: function (pan) {
+        var t = ctx.currentTime + 0.003;
+        if (t - lastPoint < 0.02) return;
+        lastPoint = t;
+        var out = panner(pan);
+        var v = 0.96 + rnd() * 0.08;
+        glide(out, t, 165 * v, 50, 0.09, 0.75, 0.003, 0.34);
+        glide(out, t, 420 * v, 170, 0.05, 0.3, 0.002, 0.09);
+        puff(out, t, 'lowpass', 2400, 0.4, 0.16, 0.001, 0.014);
+        puff(out, t, 'bandpass', 7200, 1.2, 0.02, 0.004, 0.16);
+        route(out, 0.22);
+      },
+      // Début d'un tracé : le faisceau s'allume
+      begin: ignite,
+      // Le tracé avance : le même faisceau continue, sans nouvelle attaque.
+      // hold : durée jusqu'au carreau suivant (s) ; corner : le trait tourne ; last : fin du tracé
+      step: function (pan, hold, corner, last) {
+        if (!lit) ignite(pan);
+        var now = ctx.currentTime;
+        var end = now + hold;
+        if (beam.pan) beam.pan.setTargetAtTime(pan || 0, now, 0.08);
+        beam.gain.cancelScheduledValues(now);
+        beam.gain.setTargetAtTime(0.62, now, 0.05);
+        // Dans un angle, la lumière accroche : un éclat bref dans l'air, pas un coup
+        if (corner) {
+          beam.band.cancelScheduledValues(now);
+          beam.band.setTargetAtTime(9500, now, 0.012);
+          beam.band.setTargetAtTime(5600, now + 0.05, 0.09);
+          beam.gain.setTargetAtTime(0.8, now, 0.01);
+          beam.gain.setTargetAtTime(0.62, now + 0.05, 0.08);
+        }
+        // Si rien ne suit, il s'éteint tout seul en douceur
+        beam.gain.setTargetAtTime(0, Math.max(end, now + 0.06), last ? 0.07 : 0.05);
+        if (last) {
+          // Fin : le fil file vers l'aigu en s'éteignant, avec un léger scellé
+          lit = false;
+          beam.tones.concat([beam.thin]).forEach(function (p) { p.cancelScheduledValues(now); });
+          aim(tune * 3.4, end - 0.03, 0.1);
+          var out = panner(pan);
+          puff(out, end, 'highpass', 6500, 0.5, 0.035, 0.005, 0.22);
+          glide(out, end, 240, 130, 0.05, 0.09, 0.004, 0.09);
+          route(out, 0.35);
+        }
+      },
+      // Transition entre deux scènes : un souffle d'air qui traverse, de la durée de la transition
+      bellows: function (dur) {
+        var t = ctx.currentTime;
+        var d = Math.max(0.5, dur || 0.9);
+        var out = panner(-0.5);
+        if (out.pan) out.pan.linearRampToValueAtTime(0.5, t + d);
+        var f = puff(out, t, 'bandpass', 500, 0.9, 0.09, d * 0.55, d * 0.6);
+        f.frequency.setValueAtTime(500, t);
+        f.frequency.exponentialRampToValueAtTime(4200, t + d * 0.55);
+        f.frequency.exponentialRampToValueAtTime(900, t + d * 1.15);
+        route(out, 0.35);
+      },
+      // Structure complète : impact profond, puis un voile d'air lumineux qui retombe
+      finish: function () {
+        var t = ctx.currentTime + 0.003;
+        var out = panner(0);
+        glide(out, t, 120, 36, 0.35, 0.85, 0.005, 1.3);
+        glide(out, t, 330, 95, 0.1, 0.32, 0.003, 0.28);
+        puff(out, t, 'lowpass', 1500, 0.4, 0.2, 0.001, 0.03);
+        var veil = puff(out, t, 'highpass', 4200, 0.4, 0.05, 0.02, 1.7);
+        veil.frequency.exponentialRampToValueAtTime(9000, t + 1.7);
+        route(out, 0.55);
+      }
+    };
+  }
+
+  // Le trait tourne-t-il à cet élément ? (angle de plus de 30° avec le carreau d'où il vient)
+  function forgeCorner(items, i) {
+    var it = items[i];
+    var f = it.f[0];
+    for (var j = i - 1; j >= 0 && j > i - 60; j--) {
+      var p = items[j];
+      if (Math.abs(p.to[0] - f[0]) > 0.01 || Math.abs(p.to[1] - f[1]) > 0.01) continue;
+      var ax = p.to[0] - p.f[0][0], ay = p.to[1] - p.f[0][1];
+      var bx = it.to[0] - f[0], by = it.to[1] - f[1];
+      var n = Math.hypot(ax, ay) * Math.hypot(bx, by);
+      return n > 0.0001 && (ax * bx + ay * by) / n < 0.86;
+    }
+    return false;
+  }
+
+  // Pour chaque élément : temps entre son départ et celui du carreau qui le prolonge (la pointe avance sans arrêt).
+  // tKey, dKey : noms des champs « départ » et « durée »
+  function strokeFlow(items, tKey, dKey) {
+    var key = function (c) { return Math.round(c[0] * 100) + ',' + Math.round(c[1] * 100); };
+    var nextAt = {};
+    var gaps = [];
+    var out = [];
+    for (var i = items.length - 1; i >= 0; i--) {
+      var it = items[i];
+      var gap = nextAt[key(it.to)] - it[tKey];
+      out[i] = gap;
+      if (!it.s && gap > 0) gaps.push(gap);
+      if (!it.s) it.f.forEach(function (f) { nextAt[key(f)] = it[tKey]; });
+    }
+    gaps.sort(function (a, b) { return a - b; });
+    var usual = gaps.length ? gaps[gaps.length >> 1] : 0;
+    return items.map(function (it, i) {
+      var g = out[i] > 0 && out[i] < usual * 3 ? out[i] : (usual || it[dKey]);
+      return Math.min(g, it[dKey]);
+    });
+  }
+
+  // Sons du moteur : sortie, réverbération, et les sons du tracé branchés dessus
   function makeAudio() {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
@@ -5164,15 +5352,7 @@ function signatureRuntimeFactory() {
     wet.gain.value = 0.28;
     reverb.connect(wet);
     wet.connect(master);
-
-    var noiseLen = ctx.sampleRate * 2;
-    var noise = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
-    var nd = noise.getChannelData(0);
-    var last = 0;
-    for (var n = 0; n < noiseLen; n++) {
-      last = last * 0.35 + (Math.random() * 2 - 1) * 0.65;
-      nd[n] = last;
-    }
+    // (la matière des sons est calculée dans forgeKit)
 
     function route(node, send) {
       node.connect(master);
@@ -5182,64 +5362,25 @@ function signatureRuntimeFactory() {
       g.connect(reverb);
     }
 
-    function dot() {
-      var t = ctx.currentTime + 0.005;
-      var shaper = ctx.createWaveShaper();
-      var curve = new Float32Array(1024);
-      for (var k = 0; k < curve.length; k++) {
-        curve[k] = Math.tanh(((k / (curve.length - 1)) * 2 - 1) * 2.2);
-      }
-      shaper.curve = curve;
+    var forge = null;
 
-      var kick = ctx.createOscillator();
-      kick.type = 'sine';
-      kick.frequency.setValueAtTime(190, t);
-      kick.frequency.exponentialRampToValueAtTime(58, t + 0.22);
-      var kg = ctx.createGain();
-      kg.gain.setValueAtTime(0.0001, t);
-      kg.gain.exponentialRampToValueAtTime(0.8, t + 0.004);
-      kg.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
-      kick.connect(kg);
-      kg.connect(shaper);
-      route(shaper, 0.08);
-      kick.start(t);
-      kick.stop(t + 0.6);
-
-      var click = ctx.createBufferSource();
-      click.buffer = noise;
-      var cf = ctx.createBiquadFilter();
-      cf.type = 'lowpass';
-      cf.frequency.value = 2500;
-      var cg = ctx.createGain();
-      cg.gain.setValueAtTime(0.25, t);
-      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
-      click.connect(cf);
-      cf.connect(cg);
-      route(cg, 0.05);
-      click.start(t, Math.random() * 1.5, 0.03);
+    function dot(pan) {
+      // Point : tap profond
+      forge = forge || forgeKit(ctx, route);
+      forge.point(pan);
+      return forge;
     }
 
-    var soft = null;
-    function stroke(hold) {
-      var now = ctx.currentTime;
-      if (!soft) {
-        var o = ctx.createOscillator();
-        o.type = 'sine';
-        o.frequency.value = 220;
-        var lp = ctx.createBiquadFilter();
-        lp.type = 'lowpass';
-        lp.frequency.value = 600;
-        lp.Q.value = 0.3;
-        soft = ctx.createGain();
-        soft.gain.value = 0;
-        o.connect(lp);
-        lp.connect(soft);
-        route(soft, 0.25);
-        o.start();
+    // Un tracé : le faisceau s'allume, glisse sans coupure, puis s'éteint
+    var opened = false;
+    function stroke(pan, hold, corner, last) {
+      forge = forge || forgeKit(ctx, route);
+      if (!opened) {
+        opened = true;
+        forge.begin(pan);
       }
-      soft.gain.cancelScheduledValues(now);
-      soft.gain.setTargetAtTime(0.035, now, 0.08);
-      soft.gain.setTargetAtTime(0, now + hold, 0.2);
+      forge.step(pan, hold, corner, last);
+      if (last) opened = false;
     }
 
     return { ctx: ctx, dot: dot, stroke: stroke, stream: streamDest.stream };
@@ -5315,6 +5456,8 @@ function sigScale(img, tw, th) {
     items.forEach(function (it) {
       if (!it.s) it.f.forEach(function (f) { used[f[0] + ',' + f[1]] = 1; });
     });
+    // Trait continu : durée de parcours de chaque lien
+    var flows = strokeFlow(items, 't', 'd');
 
     var snd = opts.sound;
     if (snd === true) snd = { dots: true, strokes: true };
@@ -5432,23 +5575,32 @@ function sigScale(img, tw, th) {
         var li = items[i];
         if (li.t > tt) break;
         var p = clamp01((tt - li.t) / li.d);
-        var ease = 1 - Math.pow(1 - p, 3);
-        var to = pt(li.to);
         var kk = li.k || 1;
-        var segs = li.f.map(function (fc) {
-          var a = pt(fc);
-          var same = fc[0] === li.to[0] && fc[1] === li.to[1];
-          return {
-            a: a,
-            tip: {
-              x: a.x + (same ? 0.01 : (to.x - a.x) * ease),
-              y: a.y + (same ? 0 : (to.y - a.y) * ease)
-            }
-          };
-        });
-        var w = baseW * kk * (0.15 + 0.85 * (1 - Math.pow(1 - p, 4)));
-        var edge = Math.min(edgeT * kk, w * 0.2);
-        live.push({ segs: segs, tip: segs[0].tip, p: p, w: w, kk: kk, bw: Math.max(w - edge * 2, 0.5), st: itemStyle[i] });
+        var push = function (segs, w, glow) {
+          var edge = Math.min(edgeT * kk, w * 0.2);
+          live.push({ segs: segs, tip: segs[0].tip, p: p, glow: glow, w: w, kk: kk, bw: Math.max(w - edge * 2, 0.5), st: itemStyle[i] });
+        };
+        if (li.s) {
+          var dot = pt(li.to);
+          push([{ a: dot, tip: { x: dot.x + 0.01, y: dot.y } }], baseW * kk * (0.15 + 0.85 * (1 - Math.pow(1 - p, 4))), true);
+          continue;
+        }
+        // Un lien se parcourt à vitesse constante ; découpé en tranches, il s'épaissit derrière la pointe sans marche visible
+        var to = pt(li.to);
+        var flow = flows[i];
+        var reach = clamp01((tt - li.t) / flow);
+        var starts = li.f.map(pt);
+        for (var n = 0; n < 4; n++) {
+          var z0 = reach * n / 4;
+          var z1 = reach * (n + 1) / 4;
+          var cool = clamp01((tt - li.t - z1 * flow) / Math.max(1, li.d - flow));
+          push(starts.map(function (a) {
+            return {
+              a: { x: a.x + (to.x - a.x) * z0, y: a.y + (to.y - a.y) * z0 },
+              tip: { x: a.x + (to.x - a.x) * z1 + 0.01, y: a.y + (to.y - a.y) * z1 }
+            };
+          }), baseW * kk * (1 - 0.55 * (1 - cool) * (1 - cool)), n === 3);
+        }
       }
 
       ctx.clearRect(0, 0, W, H);
@@ -5477,6 +5629,7 @@ function sigScale(img, tw, th) {
       // Lueur à la pointe du trait en cours, dans la teinte de son élément
       ctx.globalCompositeOperation = 'lighter';
       live.forEach(function (g) {
+        if (!g.glow) return;
         var k = 1 - g.p;
         var r = cell * (0.55 + 0.35 * k) * g.kk;
         var glow = ctx.createRadialGradient(g.tip.x, g.tip.y, 0, g.tip.x, g.tip.y, r);
@@ -5510,14 +5663,18 @@ if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
 
     function playSound(i) {
       var it = items[i];
+      // Balance gauche / droite selon la position du trait
+      var pan = ((it.to[0] + 0.5) / Math.max(1, data.w) - 0.5) * 1.2;
       if (it.s) {
-        if (snd.dots && !used[it.to[0] + ',' + it.to[1]]) audio.dot();
+        if (snd.dots && !used[it.to[0] + ',' + it.to[1]]) audio.dot(pan);
         return;
       }
       if (!snd.strokes) return;
       var next = items[i + 1];
       var gap = next ? (next.t - it.t) / 1000 / speed : 0.25;
-      audio.stroke(Math.min(gap, 0.35) + 0.04);
+      // Fin du tracé : plus rien ensuite, un nouveau départ, ou une vraie pause
+      var last = !next || !!next.s || gap > 0.8;
+      audio.stroke(pan, last ? 0.12 : gap + 0.04, forgeCorner(items, i), last);
     }
 
     function reset() {
@@ -5720,6 +5877,11 @@ if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
   var api = {
     data: null,
     materials: null,
+
+    // Sons du tracé, partagés avec le mode Spécial
+    forgeKit: forgeKit,
+    forgeCorner: forgeCorner,
+    strokeFlow: strokeFlow,
 
     // target : un canvas, ou un conteneur (un canvas y est ajouté)
     create: function (target, opts) {
@@ -9846,6 +10008,12 @@ function specialBuildData() {
     }))
   };
 }
+// Force du départ et de l'arrivée en douceur d'un tracé (0 = vitesse constante)
+const SPECIAL_SWING = 0.45;
+
+// Trait continu : pour chaque élément, le temps de parcours de son lien = l'écart jusqu'au carreau qui le prolonge.
+// La pointe avance ainsi sans arrêt d'un carreau à l'autre, au lieu de freiner sur chacun.
+const strokeFlow = signatureRuntimeFactory().strokeFlow;
 
 // Montage du temps : chaque tracé est étiré pour laisser vivre la caméra ; les points isolés forment une seule "constellation"
 // sp > 1 accélère le tout (pour tenir dans SPECIAL_MAX_SECONDS)
@@ -9884,7 +10052,9 @@ function specialSchedule(data, sp) {
       const scale = total / span;
       u.idx.forEach(i => {
         const it = items[i];
-        it.T = cursor + (it.t - t0) * scale;
+        // Le trait part en douceur, file, puis ralentit avant d'arriver
+        const w = specialClamp((it.t - t0) / Math.max(0.001, t1 - t0), 0, 1);
+        it.T = cursor + (w + SPECIAL_SWING * Math.sin(2 * Math.PI * w) / (2 * Math.PI)) * total;
         it.D = Math.max(0.2, it.d * scale);
         end = Math.max(end, it.T + it.D);
       });
@@ -9907,10 +10077,13 @@ function specialSchedule(data, sp) {
     cursor = end + Math.max(0.35, 1.1 * strokeF / sp);
   });
 
-  // Les objets sont répartis en scènes : une coupe franche entre deux scènes, jamais de vol de caméra
+  // Durée de parcours de chaque lien : il arrive exactement quand le suivant part
+  strokeFlow(items, 'T', 'D').forEach((flow, i) => { items[i].F = flow; });
+
+  // Les objets sont répartis en scènes : une transition entre deux scènes, jamais de vol de caméra
   const scenes = specialScenes(units, items);
   const lastEnd = units.length ? units[units.length - 1].end : SPECIAL_INTRO;
-  const pullStart = lastEnd + 0.6;
+  const pullStart = lastEnd + SPECIAL_CUT_HOLD + SPECIAL_TRANSITIONS.flash / 2;
   return {
     units: units,
     scenes: scenes,
@@ -9922,10 +10095,34 @@ function specialSchedule(data, sp) {
 }
 // ===== Scènes du film : objets collés ensemble = une scène, petits objets rangés avec un voisin =====
 const SPECIAL_SCENE_MIN = 1.5;  // durée minimale de dessin d'une scène (s)
-const SPECIAL_CUT_HOLD = 0.6;   // on regarde l'objet terminé avant de couper
-const SPECIAL_CUT_LEAD = 0.45;  // la nouvelle image est posée avant que l'encre commence
-const SPECIAL_FADE = 0.4;       // durée d'une moitié de fondu au noir
-const SPECIAL_FADE_EVERY = 4;   // un fondu au noir toutes les 4 transitions, sinon coupe nette
+const SPECIAL_CUT_HOLD = 0.3;   // on regarde l'objet terminé avant que la transition commence
+const SPECIAL_CUT_LEAD = 0.1;   // la transition est finie avant que l'encre commence
+// Durée (s) de chaque transition
+const SPECIAL_TRANSITIONS = { blend: 0.9, wipe: 1.0, black: 1.1, flash: 1.2 };
+
+// La transition dépend du contexte : où se trouve le nouvel objet par rapport au précédent ?
+//   tout près      -> blend : fondu enchaîné, le regard reste sur place
+//   un peu plus loin -> wipe : volet doux dans la direction du nouvel objet
+//   loin           -> black : fondu au noir, on change vraiment d'endroit
+function specialTransition(items, from, to, before) {
+  const box = idx => {
+    const xs = [], ys = [];
+    idx.forEach(i => { xs.push(items[i].to[0]); ys.push(items[i].to[1]); });
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, size: Math.hypot(x1 - x0, y1 - y0) };
+  };
+  const a = box(from);
+  const b = box(to);
+  const all = box(items.map((it, i) => i));
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const far = Math.hypot(dx, dy) / Math.max(1, all.size);
+  let type = far < 0.2 ? 'blend' : far < 0.45 ? 'wipe' : 'black';
+  // Jamais deux volets ni deux noirs de suite
+  if (type !== 'blend' && type === before) type = 'blend';
+  const n = Math.hypot(dx, dy) || 1;
+  return { type: type, dur: SPECIAL_TRANSITIONS[type], dir: [dx / n, dy / n] };
+}
 
 function specialScenes(units, items) {
   // Plus petite distance entre deux groupes d'objets (en carreaux)
@@ -9964,16 +10161,17 @@ function specialScenes(units, items) {
     i = lists.findIndex(isSmall);
   }
 
-  // 3. Le temps : une respiration avant et après chaque changement d'image
+  // 3. Le temps : on laisse vivre l'objet terminé, la transition passe, puis l'encre repart
   const scenes = [];
   let shift = 0;
   lists.forEach((list, n) => {
-    const fade = n > 0 && n % SPECIAL_FADE_EVERY === SPECIAL_FADE_EVERY - 1;
+    const idx = list.reduce((all, u) => all.concat(u.idx), []);
+    const prev = scenes[n - 1];
+    const cut = prev ? specialTransition(items, prev.idx, idx, prev.cut && prev.cut.type) : null;
     let begin = 0;
-    if (n > 0) {
-      const prev = scenes[n - 1];
-      begin = prev.end + SPECIAL_CUT_HOLD + (fade ? SPECIAL_FADE : 0);
-      shift = begin + SPECIAL_CUT_LEAD + (fade ? SPECIAL_FADE * 0.5 : 0) - list[0].start;
+    if (cut) {
+      begin = prev.end + SPECIAL_CUT_HOLD + cut.dur / 2;
+      shift = begin + cut.dur / 2 + SPECIAL_CUT_LEAD - list[0].start;
     }
     list.forEach(u => {
       u.start += shift;
@@ -9981,8 +10179,7 @@ function specialScenes(units, items) {
       u.begin = begin;
       u.idx.forEach(k => { items[k].T += shift; });
     });
-    const idx = list.reduce((all, u) => all.concat(u.idx), []);
-    scenes.push({ begin: begin, end: list[list.length - 1].end, fade: fade, idx: idx });
+    scenes.push({ begin: begin, end: list[list.length - 1].end, cut: cut, idx: idx });
   });
   return scenes;
 }
@@ -10111,12 +10308,13 @@ function specialCompile(data, aspect) {
     const calmMove = Math.min(1, len / 6);
 
     // Le regard reste sur l'objet et penche légèrement vers la pointe
+    // (pendant une transition, il ne suit que la pointe de sa propre scène)
     const mixTip = t => {
-      const p = tipAt(t);
+      const p = tipAt(specialClamp(t, s.begin + 0.05, nextBegin - 0.05));
       return [specialLerp(b.cx, p[0], 0.15), specialLerp(b.cy, p[1], 0.15), Z];
     };
-    // Vitesse constante : la coupe tombe pendant le mouvement, comme dans un vrai montage
-    const prog = t => specialClamp((t - s.begin) / len, 0, 1);
+    // Vitesse constante, qui continue sous les transitions : jamais d'arrêt visible
+    const prog = t => specialClamp((t - s.begin) / len, -0.5, 1.5);
     const poseWith = (t, dist) => {
       const u1 = prog(t);
       const tg = mixTip(t);
@@ -10143,7 +10341,7 @@ function specialCompile(data, aspect) {
     shots.push({ begin: s.begin, pose: t => poseWith(t, dist) });
   });
 
-  // Fin : coupe sur la structure complète, vue de face, puis la caméra recule doucement jusqu'au plan fixe
+  // Fin : éclat de lumière sur la structure complète, vue de face, puis la caméra recule doucement jusqu'au plan fixe
   const gc = [all.cx, all.cy, 0.2];
   const planDist = fitDist(30);
   shots.push({
@@ -10177,7 +10375,7 @@ function specialCompile(data, aspect) {
     const next = shots[i + 1];
     s.len = next ? next.begin - s.begin : 99;
   });
-  // Aucune fenêtre de mélange entre deux plans : l'image change d'un coup
+  // Les caméras ne se mélangent jamais : ce sont les images qui se fondent (voir passesAt)
   shots.forEach(s => { s.win = 0; });
 
   const shake = (t, amp) => [
@@ -10186,31 +10384,50 @@ function specialCompile(data, aspect) {
     (Math.sin(t * 0.91 + 1.1) + Math.sin(t * 2.41) * 0.4) * amp * 0.6
   ];
 
-  const poseAt = t => {
-    // Le plan en cours, et lui seul : la caméra ne voyage jamais d'un objet à l'autre
-    let cur = shots[0];
-    for (let i = 0; i < shots.length; i++) if (shots[i].begin <= t) cur = shots[i];
-    const a = cur.pose(t);
+  const poseOf = (shot, t) => {
+    const a = shot.pose(t);
     // Respiration très légère de la caméra, éteinte dans le plan final
-    const calm = t < sched.grandStart ? 0.35 : 0;
+    const calm = shot.begin < sched.grandStart ? 0.35 : 0;
     const d = Math.hypot(a.pos[0] - a.tgt[0], a.pos[1] - a.tgt[1], a.pos[2] - a.tgt[2]);
     const sh = shake(t, 0.006 * d * calm);
     a.pos = [a.pos[0] + sh[0], a.pos[1] + sh[1], Math.max(0.55, a.pos[2] + sh[2])];
     a.roll += Math.sin(t * 0.8) * 0.004 * calm;
     return a;
   };
+  // Le plan en cours, et lui seul : la caméra ne voyage jamais d'un objet à l'autre
+  const shotAt = t => {
+    let cur = shots[0];
+    for (let i = 0; i < shots.length; i++) if (shots[i].begin <= t) cur = shots[i];
+    return cur;
+  };
+  const poseAt = t => poseOf(shotAt(t), t);
+
+  // Toutes les transitions du film, éclat final compris
+  const cuts = sched.scenes.filter(s => s.cut).map(s => ({ at: s.begin, type: s.cut.type, dur: s.cut.dur, dir: s.cut.dir }));
+  cuts.push({ at: sched.pullStart, type: 'flash', dur: SPECIAL_TRANSITIONS.flash, dir: [1, 0] });
+  const cutAt = t => cuts.find(x => Math.abs(t - x.at) < x.dur / 2) || null;
 
   // Lumière de l'image : 1 en temps normal, 0 au creux d'un fondu au noir
   const lightAt = t => {
-    let light = 1;
-    sched.scenes.forEach(s => {
-      if (s.fade) light = Math.min(light, specialSmooth(Math.abs(t - s.begin) / SPECIAL_FADE));
-    });
-    return light;
+    const x = cutAt(t);
+    return x && x.type === 'black' ? specialSmooth(Math.abs(t - x.at) / (x.dur / 2)) : 1;
+  };
+
+  // Images à dessiner à l'instant t : une seule en temps normal, deux superposées pendant une transition.
+  // mix : opacité de l'image ; wipe : avancée du volet (ou -1) ; flash : éclat de lumière
+  const passesAt = t => {
+    const one = { pose: poseAt(t), mix: 1, wipe: -1, dir: [1, 0], flash: 0 };
+    const x = cutAt(t);
+    if (!x || x.type === 'black') return [one];
+    const k = specialSmooth((t - (x.at - x.dur / 2)) / x.dur);
+    const flash = x.type === 'flash' ? Math.pow(1 - Math.abs(t - x.at) / (x.dur / 2), 2) : 0;
+    const from = { pose: poseOf(shotAt(x.at - 0.001), t), mix: 1, wipe: -1, dir: x.dir, flash: flash };
+    const to = { pose: poseOf(shotAt(x.at), t), mix: k, wipe: x.type === 'wipe' ? k : -1, dir: x.dir, flash: flash };
+    return [from, to];
   };
 
   return {
-    data: data, items: items, sched: sched, all: all, poseAt: poseAt, tipAt: tipAt, lightAt: lightAt,
+    data: data, items: items, sched: sched, all: all, poseAt: poseAt, tipAt: tipAt, lightAt: lightAt, passesAt: passesAt,
     total: sched.total, shots: shots, ease: ease
   };
 }
@@ -10303,9 +10520,9 @@ layout(location = 2) in vec3 iA;
 layout(location = 3) in vec3 iB;
 layout(location = 4) in vec2 iTime;
 layout(location = 5) in vec2 iDir;
-layout(location = 6) in vec3 iC0;
-layout(location = 7) in vec3 iC1;
-layout(location = 8) in vec3 iPar;
+layout(location = 6) in vec3 iC0; // grain clair
+layout(location = 7) in vec3 iC1; // grain sombre
+layout(location = 8) in vec3 iPar; // ligne de la palette, éclat propre
 uniform mat4 uVP;
 uniform float uTime;
 out vec3 vPos;
@@ -10321,9 +10538,15 @@ void main() {
     return;
   }
   p = min(p, 1.0);
-  float lenE = 1.0 - pow(1.0 - p, 3.0);
-  float gw = 0.12 + 0.88 * (1.0 - pow(1.0 - p, 4.0));
-  gw *= 1.0 + 0.045 * sin(p * 3.14159) * (1.0 - p);
+  // Un lien se parcourt à vitesse constante : la pointe ne s'arrête jamais entre deux carreaux collés
+  bool isStart = distance(iA, iB) < 0.0001;
+  float along = isStart ? 0.0 : aLoop.z * p;
+  // Chaleur : maximale à la pointe, elle retombe derrière elle comme une traînée, continue d'un lien au suivant
+  float heat = exp(-max(0.0, uTime - iTime.x - along * iTime.y) / 0.3);
+  float lenE = p;
+  // La pointe est fine et le trait prend son épaisseur derrière elle
+  float gw = 1.0 - 0.55 * pow(heat, 1.4);
+  if (isStart) gw = (0.12 + 0.88 * (1.0 - pow(1.0 - p, 4.0))) * (1.0 + 0.045 * sin(p * 3.14159) * (1.0 - p));
   vec3 base = mix(iA, iB, aLoop.z * lenE);
   vec2 d = iDir;
   vec2 loc = aLoop.xy;
@@ -10335,10 +10558,12 @@ void main() {
   vC0 = iC0;
   vC1 = iC1;
   vPar = iPar;
-  vHeat = pow(1.0 - p, 1.6) * (0.3 + 0.7 * aLoop.z);
+  vHeat = heat;
   gl_Position = uVP * vec4(pos, 1.0);
 }`;
 
+// Même matière que le mode normal : un seul grand dégradé sur tout le dessin, un grain fin brossé,
+// un liseré clair en haut à gauche, sombre en bas à droite. Aucun reflet de décor : pas d'ondulation, pas de fissure.
 const SPECIAL_FS_SCENE = `#version 300 es
 precision highp float;
 in vec3 vPos;
@@ -10347,63 +10572,55 @@ in vec3 vC0;
 in vec3 vC1;
 in vec3 vPar;
 in float vHeat;
-uniform vec3 uCam;
-uniform vec2 uGrad;
+uniform float uTime;
+uniform vec4 uBox;
+uniform float uRows;
+uniform sampler2D uMat;
+uniform sampler2D uGrain;
 uniform float uSweep;
 uniform float uSweepAmt;
 out vec4 outColor;
 
-float lobe(vec3 d, vec3 dir, float size, float soft) {
-  float a = acos(clamp(dot(d, dir), -1.0, 1.0));
-  return 1.0 - smoothstep(size, size + soft, a);
-}
-
-vec3 envLight(vec3 d, float rough) {
-  float soft = mix(0.04, 0.8, rough);
-  vec3 c = mix(vec3(0.006, 0.007, 0.012), vec3(0.05, 0.058, 0.09), smoothstep(-0.3, 0.9, d.z));
-  c += vec3(1.0, 0.96, 0.9) * 1.7 * lobe(d, normalize(vec3(-0.55, 0.35, 0.75)), 0.2, soft);
-  c += vec3(0.6, 0.75, 1.0) * 1.2 * lobe(d, normalize(vec3(0.8, 0.5, 0.35)), 0.15, soft);
-  c += vec3(1.0, 0.72, 0.45) * 0.8 * lobe(d, normalize(vec3(-0.2, -0.85, 0.3)), 0.28, soft);
-  float strips = 0.5 + 0.5 * sin(d.y * 24.0 + d.x * 7.0);
-  c += vec3(1.0, 0.98, 0.95) * 0.75 * smoothstep(0.62, 0.95, d.z) * mix(0.35, 1.0, smoothstep(0.35, 0.65, strips)) * mix(1.0, 0.55, rough);
-  c += vec3(0.9, 0.95, 1.0) * 0.9 * (1.0 - smoothstep(0.0, 0.07 + soft * 0.2, abs(d.z - 0.04))) * 0.6;
-  return c;
+// Palette de la matière : 0 corps, 1 sombre, 2 clair, 3 bord, 4 lueur
+vec3 paint(float row, float x) {
+  return texture(uMat, vec2((x * 255.0 + 0.5) / 256.0, (vPar.x * 5.0 + row + 0.5) / uRows)).rgb;
 }
 
 void main() {
   vec3 N = normalize(vN);
-  vec3 V = normalize(uCam - vPos);
-  float ndv = clamp(dot(N, V), 0.0, 1.0);
-  vec3 R = reflect(-V, N);
+  // Position dans le dessin entier : (0, 0) en haut à gauche, (1, 1) en bas à droite
+  vec2 size = uBox.zw;
+  vec2 q = vec2(vPos.x - uBox.x, uBox.y - vPos.y);
+  float x = clamp(dot(q, size) / dot(size, size), 0.0, 1.0);
 
-  float g = 0.5 + 0.5 * sin(dot(vPos.xy, uGrad));
-  float n = fract(sin(dot(floor(vPos.xy * 90.0), vec2(12.9898, 78.233))) * 43758.5453);
-  vec3 base = mix(vC0, vC1, g) * (0.94 + 0.12 * n);
+  // Dessus : dégradé et grain brossé
+  vec3 body = paint(0.0, x);
+  vec4 g = texture(uGrain, q / 5.689, -1.0);
+  body = body * (1.0 - 0.5 * g.a) + 0.5 * (vC0 * g.r + vC1 * (g.a - g.r));
 
-  float metal = vPar.x;
-  float rough = vPar.y;
-  float emis = vPar.z;
-  vec3 F0 = mix(vec3(0.05), base * 1.15, metal);
-  vec3 F = F0 + (max(vec3(1.0 - rough), F0) - F0) * pow(1.0 - ndv, 5.0);
-  float ao = mix(0.45, 1.0, smoothstep(0.0, 0.34, vPos.z));
+  // Arrondi du bord : côté lumière et côté ombre
+  float lit = smoothstep(-0.22, 0.22, dot(N.xy, vec2(-0.94, 0.34)));
+  vec3 rim = mix(paint(1.0, x), paint(2.0, x), lit);
 
-  vec3 refl = envLight(R, rough) * F;
-  vec3 L1 = normalize(vec3(-0.5, 0.4, 0.8));
-  vec3 L2 = normalize(vec3(0.7, 0.3, 0.4));
-  float d1 = max(dot(N, L1), 0.0);
-  float d2 = max(dot(N, L2), 0.0);
-  vec3 diff = base * (0.16 + 0.95 * d1 + 0.4 * d2 * vec3(0.7, 0.82, 1.0)) * (1.0 - metal * 0.88);
-  vec3 col = (diff + refl) * mix(0.55, 1.0, ao);
-  col += base * emis * 1.25 + vC1 * emis * 0.25 * pow(1.0 - ndv, 2.0);
+  // Tranche : visible quand la caméra est inclinée
+  vec3 side = mix(paint(3.0, 0.5), paint(1.0, x), 0.25 + 0.75 * lit) * mix(0.55, 1.0, smoothstep(0.0, 0.36, vPos.z));
 
-  float sw = 1.0 - smoothstep(0.0, 0.9, abs(dot(vPos.xy, vec2(0.7071, 0.7071)) - uSweep));
-  col += mix(vC1, vec3(1.0), 0.45) * sw * sw * uSweepAmt * (0.35 + 0.65 * smoothstep(0.2, 1.0, N.z)) * (0.4 + 0.6 * (1.0 - metal * 0.4));
+  vec3 col = mix(side, rim, smoothstep(0.08, 0.4, N.z));
+  col = mix(col, body, smoothstep(0.88, 0.97, N.z));
 
-  col += vC1 * vHeat * 1.5 + vec3(1.0, 0.92, 0.75) * vHeat * 0.3;
+  // Reflet doux qui balaie la forme, comme dans le mode normal
+  float pos = mod(max(uTime, 0.0) * 0.35, 1.5) - 0.25;
+  float band = 1.0 - clamp(abs(q.x / size.x + 0.2 * q.y / size.y - pos) / 0.22, 0.0, 1.0);
+  col = mix(col, paint(2.0, 0.5), 0.3 * band);
 
-  col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
-  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
-  outColor = vec4(col, 1.0);
+  // Éclat final
+  float sw = 1.0 - smoothstep(0.0, 1.6, abs(dot(vPos.xy, vec2(0.7071, 0.7071)) - uSweep));
+  col = mix(col, paint(2.0, 0.5), 0.55 * sw * sw * uSweepAmt);
+
+  // Pointe du trait encore chaude : seule cette lumière alimente le halo (canal alpha)
+  vec3 glow = paint(4.0, 1.0 - vHeat);
+  col = min(vec3(1.0), col + glow * vHeat * 0.55);
+  outColor = vec4(col, clamp(vHeat * 0.9 + vPar.y * 0.3, 0.0, 1.0));
 }`;
 
 // Fond identique à celui de l'application (#121212) : simple, uni
@@ -10445,12 +10662,16 @@ in vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
 out vec4 outColor;
+
+// Seules les parties lumineuses par elles-mêmes (pointe du trait, néon…) donnent du halo : l'or fini reste net
+vec3 hot(vec2 o) {
+  vec4 c = texture(uTex, vUv + uTexel * o);
+  return max(c.rgb * c.a - 0.09, 0.0);
+}
+
 void main() {
-  vec3 c = texture(uTex, vUv + uTexel * vec2(-0.5, -0.5)).rgb + texture(uTex, vUv + uTexel * vec2(0.5, -0.5)).rgb
-         + texture(uTex, vUv + uTexel * vec2(-0.5, 0.5)).rgb + texture(uTex, vUv + uTexel * vec2(0.5, 0.5)).rgb;
-  c *= 0.25;
-  vec3 b = max(c - 0.72, 0.0) * 1.5;
-  outColor = vec4(b, 1.0);
+  vec3 b = hot(vec2(-0.5, -0.5)) + hot(vec2(0.5, -0.5)) + hot(vec2(-0.5, 0.5)) + hot(vec2(0.5, 0.5));
+  outColor = vec4(b * 0.25, 1.0);
 }`;
 
 const SPECIAL_FS_BLUR = `#version 300 es
@@ -10473,11 +10694,28 @@ uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform float uBloomAmt;
 uniform float uLight;
+uniform float uMix;
+uniform float uWipe;
+uniform vec2 uDir;
+uniform float uFlash;
 out vec4 outColor;
 void main() {
   vec3 col = texture(uScene, vUv).rgb + texture(uBloom, vUv).rgb * uBloomAmt;
   // Fondu au noir : l'image s'éteint vers le fond de l'application (#121212)
-  outColor = vec4(mix(vec3(18.0 / 255.0), col, uLight), 1.0);
+  col = mix(vec3(18.0 / 255.0), col, uLight);
+  // Éclat de lumière : plus fort sur la matière que sur le fond
+  float glow = 1.0 - smoothstep(0.0, 0.75, length(vUv - 0.5));
+  float matter = smoothstep(0.1, 0.4, max(col.r, max(col.g, col.b)));
+  col = mix(col, vec3(1.0, 0.9, 0.64), 0.6 * uFlash * matter);
+  col += vec3(1.0, 0.78, 0.45) * uFlash * 0.12 * glow * (1.0 - matter);
+  // Fondu enchaîné, ou volet au bord très doux dans la direction du nouvel objet
+  float alpha = uMix;
+  if (uWipe >= 0.0) {
+    float reach = 0.5 * (abs(uDir.x) + abs(uDir.y));
+    float along = 1.0 - (dot(vUv - 0.5, uDir) + reach) / (2.0 * reach);
+    alpha = 1.0 - smoothstep(uWipe * 1.5 - 0.5, uWipe * 1.5, along);
+  }
+  outColor = vec4(col, alpha);
 }`;
 
 class SpecialRenderer {
@@ -10791,14 +11029,19 @@ class SpecialRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  // Une image : T = temps de la scène (s), dt = temps écoulé depuis l'image précédente
+  // Une image : T = temps de la scène (s), dt = temps écoulé depuis l'image précédente.
+  // Pendant une transition, deux images sont dessinées puis superposées.
   render(T, dt) {
+    this.cin.passesAt(T).forEach((pass, i) => this.renderPass(T, i ? 0 : dt, pass, i > 0));
+  }
+
+  renderPass(T, dt, pass, over) {
     const gl = this.gl;
     const cin = this.cin;
     const W = this.w;
     const H = this.h;
-    const pose = cin.poseAt(T);
-    const cam = specialCamera(pose, W / H);
+    const cam = specialCamera(pass.pose, W / H);
+    const all = cin.all;
 
     const sched = cin.sched;
     const finale = specialSmooth((T - sched.grandStart) / 3.5);
@@ -10832,13 +11075,21 @@ class SpecialRenderer {
     let count = 0;
     while (count < this.instCount && this.starts[count] < T) count++;
 
-    const drawLetters = (vp, camPos) => {
+    const drawLetters = vp => {
       const q = this.prog.scene;
       gl.useProgram(q);
       gl.uniformMatrix4fv(q.u.uVP, false, vp);
       gl.uniform1f(q.u.uTime, T);
-      gl.uniform3fv(q.u.uCam, camPos);
-      gl.uniform2f(q.u.uGrad, 0.55, 0.4);
+      // Matière : palette, grain, et cadre du dessin entier pour le dégradé
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.matTex);
+      gl.uniform1i(q.u.uMat, 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.grainTex);
+      gl.uniform1i(q.u.uGrain, 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1f(q.u.uRows, this.matRows);
+      gl.uniform4f(q.u.uBox, all.x0 - 0.65, all.y1 + 0.65, all.x1 - all.x0 + 1.3, all.y1 - all.y0 + 1.3);
       gl.uniform1f(q.u.uSweep, sweepPos);
       gl.uniform1f(q.u.uSweepAmt, sweepAmt);
       if (count > 0) {
@@ -10848,7 +11099,7 @@ class SpecialRenderer {
     };
 
     gl.enable(gl.CULL_FACE);
-    drawLetters(cam.vp, cam.pos);
+    drawLetters(cam.vp);
 
     gl.disable(gl.CULL_FACE);
     gl.depthMask(false);
@@ -10909,7 +11160,16 @@ class SpecialRenderer {
     gl.uniform1i(p.u.uBloom, 1);
     gl.uniform1f(p.u.uBloomAmt, 0.85 + 0.35 * finale);
     gl.uniform1f(p.u.uLight, cin.lightAt(T));
+    gl.uniform1f(p.u.uMix, pass.mix);
+    gl.uniform1f(p.u.uWipe, pass.wipe);
+    gl.uniform2f(p.u.uDir, pass.dir[0], pass.dir[1]);
+    gl.uniform1f(p.u.uFlash, pass.flash);
+    if (over) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
     this.drawFull(p);
+    gl.disable(gl.BLEND);
     gl.activeTexture(gl.TEXTURE0);
   }
 
@@ -10920,13 +11180,14 @@ class SpecialRenderer {
     if (ext) ext.loseContext();
   }
 }
-// Spécial : le trait d'un objet libre redimensionné reste proportionnel à sa taille
+// Spécial : matière du mode normal (palette et grain en textures) ; le trait d'un objet libre redimensionné reste proportionnel à sa taille
 SpecialRenderer.prototype.buildInstances = function () {
   const gl = this.gl;
   const k = this.cin.data.k || 1;
   const R = 0.6 * Math.max(0.55, k);
   const H = 0.5;
-  const b = Math.min(0.16, R * 0.3);
+  // Arrondi assez large pour montrer le liseré clair et sombre du mode normal
+  const b = Math.min(0.22, R * 0.37);
 
   const rings = [[0, H, 0, 1], [R - b, H, 0, 1]];
   const steps = 4;
@@ -10963,18 +11224,22 @@ SpecialRenderer.prototype.buildInstances = function () {
   // Instances : un trait par lien entre deux carreaux, triés par heure d'apparition
   const items = this.cin.items;
   const list = [];
+  const matRow = new Map();
   items.forEach(it => {
-    const look = SPECIAL_LOOKS[it.m] || [0.6, 0.3, 0.1];
-    const mat = INK_MATERIALS[it.m] || INK_MATERIALS.gold;
-    const c0 = specialAvg(mat.body, [0, 1, 5, 9]);
-    const c1 = specialAvg(mat.body, [2, 3, 7]);
+    // Ligne de la palette de cette matière, éclat propre (néon, lave…), couleurs du grain
+    const mat = INK_MATERIALS[it.m] ? it.m : 'gold';
+    if (!matRow.has(mat)) matRow.set(mat, matRow.size);
+    const look = [matRow.get(mat), Math.max(0, (SPECIAL_LOOKS[mat] || [0, 0, 0])[2] - 0.5) * 2, 0];
+    const rgb = text => text.split(',').map(v => Number(v) / 255);
+    const c0 = rgb(INK_MATERIALS[mat].grain[0]);
+    const c1 = rgb(INK_MATERIALS[mat].grain[1]);
     // Un objet libre redimensionné garde un trait proportionnel : l'échelle est portée par la direction du trait
     const kk = freeScaleOf(it.g);
     it.f.forEach(f => {
       const dx = it.to[0] - f[0];
       const dy = it.to[1] - f[1];
       const l = Math.hypot(dx, dy);
-      list.push([f[0], f[1], 0, it.to[0], it.to[1], 0, it.T, it.D, (l > 1e-6 ? dx / l : 1) * kk, (l > 1e-6 ? dy / l : 0) * kk].concat(c0, c1, look));
+      list.push([f[0], f[1], 0, it.to[0], it.to[1], 0, it.T, l > 1e-6 ? it.F : it.D, (l > 1e-6 ? dx / l : 1) * kk, (l > 1e-6 ? dy / l : 0) * kk].concat(c0, c1, look));
     });
   });
   list.sort((p, q) => p[6] - q[6]);
@@ -11009,6 +11274,61 @@ SpecialRenderer.prototype.buildInstances = function () {
   this.vao = vao;
   this.starts = list.map(r => r[6]);
   this.lookTable = list;
+
+  // Palette : 5 lignes par matière (corps, sombre, clair, bord, lueur)
+  const rowsN = matRow.size * 5;
+  const pal = document.createElement('canvas');
+  pal.width = 256;
+  pal.height = rowsN;
+  const px = pal.getContext('2d');
+  matRow.forEach((m, name) => {
+    const mat = INK_MATERIALS[name];
+    const lines = [mat.body, mat.dark, mat.light, [mat.edge, mat.edge], mat.glow.map(c => 'rgb(' + c + ')')];
+    lines.forEach((colors, i) => {
+      const g = px.createLinearGradient(0, 0, 256, 0);
+      colors.forEach((c, j) => g.addColorStop(j / (colors.length - 1), c));
+      px.fillStyle = g;
+      px.fillRect(0, m * 5 + i, 256, 1);
+    });
+  });
+
+  // Grain brossé : mêmes traits que le mode normal ; rouge = part claire, alpha = présence
+  const tile = document.createElement('canvas');
+  tile.width = 512;
+  tile.height = 512;
+  const tx = tile.getContext('2d');
+  const rnd = specialRand(20240611);
+  for (let i = 0; i < 2200; i++) {
+    const alpha = (0.04 + rnd() * 0.12).toFixed(3);
+    tx.strokeStyle = rnd() > 0.5 ? 'rgba(255, 0, 0, ' + alpha + ')' : 'rgba(0, 0, 0, ' + alpha + ')';
+    const x = rnd() * 512;
+    const y = rnd() * 512;
+    tx.beginPath();
+    tx.moveTo(x, y);
+    tx.lineTo(x + 40 + rnd() * 160, y + (rnd() - 0.5) * 4);
+    tx.stroke();
+  }
+
+  const texture = (source, wrap, mips) => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    if (mips) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
+      if (sharp) gl.texParameterf(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+    }
+    return t;
+  };
+  this.matTex = texture(pal, gl.CLAMP_TO_EDGE, false);
+  this.matRows = rowsN;
+  this.grainTex = texture(tile, gl.MIRRORED_REPEAT, true);
 };
 // ===== Play Spécial : lecteur (fenêtre plein écran, boucle d'animation, sons, commandes) =====
 const specialUi = {
@@ -11031,19 +11351,7 @@ function specialAmbientOn() {
   return inkOptions.dots && inkOptions.strokes;
 }
 
-// Gamme pentatonique de ré majeur sur 3 octaves (15 notes)
-const SPECIAL_NOTES = (() => {
-  const semis = [0, 2, 4, 7, 9];
-  const out = [];
-  for (let oct = 0; oct < 3; oct++) {
-    semis.forEach(s => out.push(146.83 * Math.pow(2, (oct * 12 + s) / 12)));
-  }
-  return out;
-})();
 
-function specialNote(i) {
-  return SPECIAL_NOTES[Math.max(0, Math.min(SPECIAL_NOTES.length - 1, Math.round(i)))];
-}
 
 // Position à l'écran du trait, transformée en balance gauche / droite
 function specialPanOf(x) {
@@ -11051,174 +11359,53 @@ function specialPanOf(x) {
   return Math.max(-1, Math.min(1, (x - all.cx) / (all.r + 1))) * 0.7;
 }
 
-// Une note pincée, claire et cristalline : harmoniques qui s'éteignent à des vitesses différentes
-function specialPluck(freq, vel, pan, decay, bright, delay) {
-  if (!inkAudioInit()) return;
-  const ctx = inkAudio.ctx;
-  const t = ctx.currentTime + (delay || 0);
-  const out = ctx.createGain();
-  out.gain.value = 1;
-  const panner = ctx.createStereoPanner();
-  panner.pan.value = pan;
-  out.connect(panner);
-  inkAudioRoute(panner, 0.5);
 
-  const partials = [[1, 1, 1], [2.002, 0.34, 0.7], [3.005, 0.15 * bright, 0.5], [4.98, 0.07 * bright, 0.32], [7.9, 0.03 * bright, 0.2]];
-  partials.forEach(p => {
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.value = freq * p[0];
-    const g = ctx.createGain();
-    const d = decay * p[2];
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vel * p[1], t + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-    o.connect(g);
-    g.connect(out);
-    o.start(t);
-    o.stop(t + d + 0.05);
-  });
-}
 
-// Coussin de soie : deux voix légèrement désaccordées, qui gonflent et s'éteignent avec le trait
-function specialSilk(freq, pan, dur) {
-  if (!inkAudioInit()) return;
-  const ctx = inkAudio.ctx;
-  const t = ctx.currentTime;
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.setValueAtTime(500, t);
-  lp.frequency.exponentialRampToValueAtTime(2200, t + Math.max(0.4, dur * 0.7));
-  const g = ctx.createGain();
-  const peak = 0.03;
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + 0.35);
-  g.gain.setValueAtTime(peak, t + Math.max(0.36, dur - 0.1));
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 1.0);
-  const panner = ctx.createStereoPanner();
-  panner.pan.value = pan * 0.6;
-  lp.connect(g);
-  g.connect(panner);
-  inkAudioRoute(panner, 0.6);
 
-  const lfo = ctx.createOscillator();
-  lfo.frequency.value = 5.2;
-  const lfoGain = ctx.createGain();
-  lfoGain.gain.value = freq * 0.004;
-  lfo.connect(lfoGain);
-  [[1, 'triangle'], [1.004, 'sine'], [0.5, 'sine']].forEach(v => {
-    const o = ctx.createOscillator();
-    o.type = v[1];
-    o.frequency.value = freq * v[0];
-    lfoGain.connect(o.frequency);
-    o.connect(lp);
-    o.start(t);
-    o.stop(t + dur + 1.1);
-  });
-  lfo.start(t);
-  lfo.stop(t + dur + 1.1);
-}
 
-function specialWhoosh() {
-  if (!specialAmbientOn() || !inkAudioInit()) return;
-  const ctx = inkAudio.ctx;
-  const t = ctx.currentTime;
-  const src = ctx.createBufferSource();
-  src.buffer = inkAudio.noise;
-  src.loop = true;
-  const bp = ctx.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.Q.value = 0.8;
-  bp.frequency.setValueAtTime(300, t);
-  bp.frequency.exponentialRampToValueAtTime(2200, t + 0.55);
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.04, t + 0.25);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
-  src.connect(bp);
-  bp.connect(g);
-  inkAudioRoute(g, 0.35);
-  src.start(t);
-  src.stop(t + 1);
-}
-
-// Finale : cascade de cloches qui monte, sur une basse profonde
-function specialChime() {
-  if (!specialAmbientOn() || !inkAudioInit()) return;
-  const ctx = inkAudio.ctx;
-  [2, 4, 6, 7, 9, 11, 13].forEach((n, i) => {
-    specialPluck(specialNote(n), 0.075, (i - 3) * 0.2, 3.6, 1.4, i * 0.14);
-  });
-  specialPluck(specialNote(14) * 2, 0.04, 0, 4.2, 1.6, 1.05);
-
-  const t = ctx.currentTime;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(0.06, t + 0.8);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + 5);
-  [73.42, 110.0, 146.83].forEach(f => {
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.value = f;
-    o.connect(g);
-    o.start(t);
-    o.stop(t + 5.1);
-  });
-  inkAudioRoute(g, 0.5);
-}
-
-// Sons des carreaux, déclenchés quand le temps de la scène franchit leur heure d'apparition
+// Sons du tracé, déclenchés quand le temps de la scène franchit leur heure d'apparition
 function specialPlaySounds(prevT, T) {
   const u = specialUi;
   const items = u.cin.items;
 
   while (u.soundIdx < items.length && items[u.soundIdx].T <= T) {
-    const it = items[u.soundIdx];
-    const next = items[u.soundIdx + 1];
-    if (T - it.T < 0.3 && specialSoundsOn() && inkAudioInit()) {
+    const i = u.soundIdx;
+    const it = items[i];
+    const next = items[i + 1];
+    if (T - it.T < 0.3 && specialSoundsOn()) {
+      const kit = forge();
       const pan = specialPanOf(it.to[0]);
-      if (it.s && it.dot) {
-        // Point : clochette aiguë qui scintille
-        if (inkOptions.dots) {
-          const n = 9 + ((it.g * 7 + u.soundIdx * 3) % 6);
-          specialPluck(specialNote(n), 0.06, pan, 2.4, 1.7, 0);
-          specialPluck(specialNote(n) * 2, 0.022, pan, 1.5, 1.2, 0.05);
-        }
-      } else if (inkOptions.strokes) {
-        if (it.s) {
-          // Début de lettre : une hauteur de départ propre à chaque élément, et le coussin de soie sous le trait
-          u.noteIdx = 4 + ((it.g * 3) % 5);
-          let j = u.soundIdx;
-          while (j + 1 < items.length && items[j + 1].g === it.g) j++;
-          const dur = Math.max(0.6, items[j].T + items[j].D - it.T);
-          specialSilk(specialNote(u.noteIdx - 5), pan, dur);
-          specialPluck(specialNote(u.noteIdx), 0.085, pan, 2.0, 1.0, 0);
-        } else {
-          // La mélodie suit le geste : elle monte quand l'encre monte, descend quand elle descend
-          const f = it.f[0];
-          const dir = (it.to[1] - f[1]) + (it.to[0] - f[0]) * 0.5;
-          u.noteIdx += dir > 0.01 ? 1 : (dir < -0.01 ? -1 : (u.soundStep % 2 ? 1 : -1));
-          if (u.noteIdx > 13) u.noteIdx = 11;
-          if (u.noteIdx < 2) u.noteIdx = 4;
-          const gap = next ? next.T - it.T : 0.3;
-          const vel = 0.05 + 0.03 * Math.min(1, gap / 0.35);
-          specialPluck(specialNote(u.noteIdx), vel, pan, 1.5, 0.9 + 0.5 * (u.soundStep % 3 === 0 ? 1 : 0), 0);
-          u.soundStep++;
-        }
+      if (kit && it.dot) {
+        if (inkOptions.dots) kit.point(pan);
+      } else if (kit && inkOptions.strokes) {
+        // Des objets collés s'enchaînent dans le même faisceau : seule une vraie pause l'éteint
+        const last = !next || !!next.s || next.T - it.T > 0.5;
+        const hold = last ? it.F : Math.max(0.05, next.T - it.T) + 0.04;
+        if (it.s) kit.begin(pan);
+        else kit.step(pan, hold, forgeRuntime.forgeCorner(items, i), last);
       }
     }
     u.soundIdx++;
   }
 
   const shots = u.cin.shots;
-  while (u.shotIdx < shots.length && T >= shots[u.shotIdx].begin - shots[u.shotIdx - 1].win / 2) {
-    if (T - shots[u.shotIdx].begin < 1) specialWhoosh();
+  // Transition : le souffle part avec elle et dure autant qu'elle (éclat final compris)
+  const scenes = u.cin.sched.scenes;
+  const durOf = i => (i < scenes.length ? scenes[i].cut.dur : i === scenes.length ? SPECIAL_TRANSITIONS.flash : 0);
+  while (u.shotIdx < shots.length && T >= shots[u.shotIdx].begin - durOf(u.shotIdx) / 2) {
+    const dur = durOf(u.shotIdx);
+    if (dur && T - shots[u.shotIdx].begin < 0.5 && specialAmbientOn()) {
+      const kit = forge();
+      if (kit) kit.bellows(dur);
+    }
     u.shotIdx++;
   }
 
-  if (!u.chimed && T >= u.cin.sched.planStart + 0.9) {
+  // Structure complète : impact profond et voile d'air, au sommet de l'éclat
+  if (!u.chimed && T >= u.cin.sched.grandStart) {
     u.chimed = true;
-    specialChime();
+    const kit = specialAmbientOn() ? forge() : null;
+    if (kit) kit.finish();
   }
 }
 
