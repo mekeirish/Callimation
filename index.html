@@ -7341,9 +7341,8 @@ hdSpecialJob = function (prep, picked) {
   const freeBelow = (inner.h - bandH) - shot.bottom - shot.gap - th - shot.pad;
   const lift = Math.max(0, Math.min(freeBelow * 0.4, shot.pad * 3.5));
   const textY = Math.round(shot.bottom + shot.gap + lift);
-  // Le texte apparaît quand le dernier trait de la structure se termine
-  const units = shot.cin.sched.units;
-  const pull = units.length ? units[units.length - 1].end : shot.cin.sched.pullStart;
+  // Le texte apparaît quand la caméra finit de reculer sur la structure complète
+  const pull = shot.cin.sched.planStart - 0.7;
   let scaled = null;
   job.drawContent = (i, ctx) => {
     baseDraw(i, octx);
@@ -9785,7 +9784,7 @@ gridEl.addEventListener('click', (e) => {
 // ===== Play Spécial : mise en scène (données, montage du temps, caméras) =====
 const SPECIAL_MAX_SECONDS = 80;
 const SPECIAL_INTRO = 0.7;
-const SPECIAL_PULL = 1.7;
+const SPECIAL_PULL = 2.8; // recul lent du plan final
 const SPECIAL_PLAN = 3.2;
 
 function specialRand(seed) {
@@ -9908,15 +9907,84 @@ function specialSchedule(data, sp) {
     cursor = end + Math.max(0.35, 1.1 * strokeF / sp);
   });
 
+  // Les objets sont répartis en scènes : une coupe franche entre deux scènes, jamais de vol de caméra
+  const scenes = specialScenes(units, items);
   const lastEnd = units.length ? units[units.length - 1].end : SPECIAL_INTRO;
   const pullStart = lastEnd + 0.6;
   return {
     units: units,
+    scenes: scenes,
     pullStart: pullStart,
     grandStart: pullStart,
     planStart: pullStart + SPECIAL_PULL,
     total: pullStart + SPECIAL_PULL + SPECIAL_PLAN
   };
+}
+// ===== Scènes du film : objets collés ensemble = une scène, petits objets rangés avec un voisin =====
+const SPECIAL_SCENE_MIN = 1.5;  // durée minimale de dessin d'une scène (s)
+const SPECIAL_CUT_HOLD = 0.6;   // on regarde l'objet terminé avant de couper
+const SPECIAL_CUT_LEAD = 0.45;  // la nouvelle image est posée avant que l'encre commence
+const SPECIAL_FADE = 0.4;       // durée d'une moitié de fondu au noir
+const SPECIAL_FADE_EVERY = 4;   // un fondu au noir toutes les 4 transitions, sinon coupe nette
+
+function specialScenes(units, items) {
+  // Plus petite distance entre deux groupes d'objets (en carreaux)
+  const distance = (a, b) => {
+    let best = Infinity;
+    a.forEach(ua => ua.idx.forEach(i => {
+      ub: for (const u of b) {
+        for (const j of u.idx) {
+          best = Math.min(best, Math.hypot(items[i].to[0] - items[j].to[0], items[i].to[1] - items[j].to[1]));
+          if (best < 1.05) break ub;
+        }
+      }
+    }));
+    return best;
+  };
+  const drawn = list => list.reduce((sum, u) => sum + u.end - u.start, 0);
+
+  // 1. Les objets qui se touchent restent dans la même scène
+  const lists = [];
+  units.forEach(u => {
+    const last = lists[lists.length - 1];
+    if (last && distance(last, [u]) < 1.05) last.push(u);
+    else lists.push([u]);
+  });
+
+  // 2. Un petit objet (point, lettre très courte) partage la scène de son voisin le plus proche
+  const isSmall = list => list.every(u => u.kind === 'dots') || drawn(list) < SPECIAL_SCENE_MIN;
+  let i = lists.findIndex(isSmall);
+  while (i >= 0 && lists.length > 1) {
+    // À distance voisine, il rejoint le plus court des deux : les scènes restent équilibrées
+    const cost = near => (near ? distance(near, lists[i]) + drawn(near) * 0.6 : Infinity);
+    const before = cost(lists[i - 1]);
+    const after = cost(lists[i + 1]);
+    const first = before <= after ? i - 1 : i;
+    lists.splice(first, 2, lists[first].concat(lists[first + 1]));
+    i = lists.findIndex(isSmall);
+  }
+
+  // 3. Le temps : une respiration avant et après chaque changement d'image
+  const scenes = [];
+  let shift = 0;
+  lists.forEach((list, n) => {
+    const fade = n > 0 && n % SPECIAL_FADE_EVERY === SPECIAL_FADE_EVERY - 1;
+    let begin = 0;
+    if (n > 0) {
+      const prev = scenes[n - 1];
+      begin = prev.end + SPECIAL_CUT_HOLD + (fade ? SPECIAL_FADE : 0);
+      shift = begin + SPECIAL_CUT_LEAD + (fade ? SPECIAL_FADE * 0.5 : 0) - list[0].start;
+    }
+    list.forEach(u => {
+      u.start += shift;
+      u.end += shift;
+      u.begin = begin;
+      u.idx.forEach(k => { items[k].T += shift; });
+    });
+    const idx = list.reduce((all, u) => all.concat(u.idx), []);
+    scenes.push({ begin: begin, end: list[list.length - 1].end, fade: fade, idx: idx });
+  });
+  return scenes;
 }
 
 function specialCompile(data, aspect) {
@@ -9946,13 +10014,14 @@ function specialCompile(data, aspect) {
     };
   };
   const all = bounds(items.map((it, i) => i));
-  sched.units.forEach(u => { u.box = bounds(u.idx); });
+  sched.scenes.forEach(s => { s.box = bounds(s.idx); });
 
-  // Chemin de la pointe d'écriture, lissé : la caméra la suit sans à-coups
+  // Chemin de la pointe d'écriture, lissé ; à chaque coupe il repart directement du nouvel objet
   const dt = 1 / 30;
   const n = Math.ceil(sched.total / dt) + 3;
   const tip = { dt: dt, x: new Float32Array(n), y: new Float32Array(n) };
   let ptr = 0;
+  let sceneI = 0;
   let sx = items[0].f[0][0];
   let sy = items[0].f[0][1];
   for (let i = 0; i < n; i++) {
@@ -9971,7 +10040,18 @@ function specialCompile(data, aspect) {
       px = all.cx;
       py = all.cy;
     }
-    const k = 1 - Math.exp(-dt / 0.5);
+    if (sceneI + 1 < sched.scenes.length && sched.scenes[sceneI + 1].begin <= time) {
+      sceneI++;
+      const from = items[sched.scenes[sceneI].idx[0]].f[0];
+      sx = data.four ? all.cx : from[0];
+      sy = data.four ? all.cy : from[1];
+    }
+    // Entre la coupe et le premier trait, la pointe attend déjà sur le nouvel objet
+    if (!data.four && it.T < sched.scenes[sceneI].begin) {
+      px = sx;
+      py = sy;
+    }
+    const k = 1 - Math.exp(-dt / 0.9);
     sx += (px - sx) * k;
     sy += (py - sy) * k;
     tip.x[i] = sx;
@@ -9985,7 +10065,6 @@ function specialCompile(data, aspect) {
   };
 
   const rand = specialRand(items.length * 7919 + sched.units.length * 104729 + 17);
-  const dm = aspect < 1 ? 1 + (1 / aspect - 1) * 0.55 : 1;
   const deg = Math.PI / 180;
   const Z = 0.28;
 
@@ -10002,132 +10081,79 @@ function specialCompile(data, aspect) {
     const hh = (all.y1 - all.y0) / 2 + 1.5;
     return Math.max(hh / th, hw / (th * aspect)) * 1.1 + 0.6;
   };
-  // Plans resserrés sur un élément : la caméra reste assez loin pour que tout l'élément tienne dans l'image
-  const ZOOM_OUT = 1.2;
-  const unitFit = (box, fov, margin) => {
-    const th = Math.tan(fov * deg / 2);
-    const hw = (box.x1 - box.x0) / 2 + 1.6;
-    const hh = (box.y1 - box.y0) / 2 + 1.6;
-    const own = Math.max(hh / th, hw / (th * aspect)) * margin;
-    // Jamais plus près que 50 % de la distance qui cadre tout le dessin : pas de plan trop serré, même sur un petit élément
-    return Math.max(own, fitDist(fov) * 0.5);
-  };
+  // Distance minimale d'une scène : la moitié de celle qui cadre tout le dessin (pas de plan trop serré)
+  const unitFit = fov => fitDist(fov) * 0.5;
 
   // Chaque plan : pose(t) = { pos, tgt, fov, roll }
   const shots = [];
 
-  shots.push({
-    begin: 0,
-    pose: t => {
-      const u = specialClamp(t / SPECIAL_INTRO, 0, 1);
-      const e = specialSmooth(u);
-      const tg = [all.cx, all.cy, 0.2];
-      return {
-        pos: orbitPos(tg, (all.r * 2.6 + 12) * dm * specialLerp(1.18, 1, e), specialLerp(-0.75, -0.42, e), specialLerp(0.2, 0.42, e)),
-        tgt: tg,
-        fov: specialLerp(44, 38, e),
-        roll: specialLerp(0.05, 0, e)
-      };
-    }
-  });
+  // Pas de plan d'ouverture : le film s'ouvre directement sur le premier objet
 
-  const kinds = ['push', 'orbit', 'rake', 'macro', 'crane', 'orbit', 'rake', 'push', 'macro', 'crane'];
-  let ki = Math.floor(rand() * kinds.length);
-  let side = rand() < 0.5 ? -1 : 1;
+  // Points de vue des scènes : az = côté, el = hauteur, zoom = départ et arrivée (1 = cadrage juste), turn = rotation lente.
+  // Deux scènes qui se suivent ont toujours un angle franchement différent.
+  const VIEWS = [
+    { az: 0.5, el: 0.74, zoom: [1.1, 1.0], turn: 0.1, fov: 36 },
+    { az: -0.55, el: 0.64, zoom: [1.0, 1.0], turn: -0.16, fov: 34 },
+    { az: 0.12, el: 1.2, zoom: [1.0, 1.1], turn: 0.06, fov: 38 },
+    { az: -0.7, el: 0.8, zoom: [1.12, 1.0], turn: 0.12, fov: 36 },
+    { az: 0.62, el: 0.62, zoom: [1.0, 1.0], turn: 0.16, fov: 32 },
+    { az: -0.25, el: 1.0, zoom: [1.1, 1.0], turn: -0.08, fov: 40 }
+  ];
+  const firstView = Math.floor(rand() * VIEWS.length);
 
-  sched.units.forEach((u, ui) => {
-    const b = u.box;
-    const len = Math.max(0.5, (ui + 1 < sched.units.length ? sched.units[ui + 1].begin : sched.pullStart) - u.begin);
-    side = -side;
-    const a0 = side * (0.1 + rand() * 0.55);
-    const wob = rand() * 6.28;
-    let kind = u.kind === 'dots' ? 'dots' : kinds[ki++ % kinds.length];
-    if (u.kind === 'stroke' && b.r < 2.2 && (kind === 'crane' || kind === 'rake')) kind = 'macro';
+  // Une scène = un plan : l'objet en construction est cadré en entier, la caméra glisse à peine
+  sched.scenes.forEach((s, si) => {
+    const b = s.box;
+    const view = VIEWS[(firstView + si) % VIEWS.length];
+    const nextBegin = si + 1 < sched.scenes.length ? sched.scenes[si + 1].begin : sched.pullStart;
+    const len = Math.max(0.5, nextBegin - s.begin);
+    // Scène courte : mouvement réduit d'autant, pour garder toujours la même lenteur
+    const calmMove = Math.min(1, len / 6);
 
-    const mixTip = (t, k) => {
+    // Le regard reste sur l'objet et penche légèrement vers la pointe
+    const mixTip = t => {
       const p = tipAt(t);
-      return [specialLerp(b.cx, p[0], k), specialLerp(b.cy, p[1], k), Z];
+      return [specialLerp(b.cx, p[0], 0.15), specialLerp(b.cy, p[1], 0.15), Z];
     };
-    const prog = t => specialClamp((t - u.begin) / len, 0, 1);
-    let pose;
-
-    if (kind === 'push') {
-      const dFar = Math.max((b.r * 2.3 + 10) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
-      const dNear = Math.max((b.r * 1.3 + 6.5) * dm * ZOOM_OUT, unitFit(b, 34, 1.2));
-      pose = t => {
-        const e = specialSmooth(prog(t));
-        const tg = mixTip(t, 0.75);
-        return {
-          pos: orbitPos(tg, specialLerp(dFar, dNear, e), a0 + side * 0.55 * prog(t), specialLerp(0.5, 0.36, e)),
-          tgt: tg, fov: specialLerp(42, 34, e), roll: side * 0.03 * (1 - e)
-        };
+    // Vitesse constante : la coupe tombe pendant le mouvement, comme dans un vrai montage
+    const prog = t => specialClamp((t - s.begin) / len, 0, 1);
+    const poseWith = (t, dist) => {
+      const u1 = prog(t);
+      const tg = mixTip(t);
+      const zoom = 1 + (specialLerp(view.zoom[0], view.zoom[1], u1) - 1) * calmMove;
+      return {
+        pos: orbitPos(tg, dist * zoom, view.az + view.turn * (u1 - 0.5) * calmMove, view.el),
+        tgt: tg, fov: view.fov, roll: 0
       };
-    } else if (kind === 'orbit') {
-      const dOrbit = Math.max((b.r * 2.0 + 9.5) * dm * ZOOM_OUT, unitFit(b, 42, 1.15));
-      pose = t => {
-        const u1 = prog(t);
-        const tg = mixTip(t, 0.35);
-        return {
-          pos: orbitPos(tg, dOrbit, a0 + side * 1.35 * u1, specialLerp(0.38, 0.66, specialSmooth(u1))),
-          tgt: tg, fov: 42, roll: 0
-        };
-      };
-    } else if (kind === 'rake') {
-      const dRake = Math.max((b.r * 1.7 + 8) * dm * ZOOM_OUT, unitFit(b, 36, 1.15));
-      pose = t => {
-        const u1 = prog(t);
-        const tg = mixTip(t, 0.6);
-        return {
-          pos: orbitPos(tg, dRake, side * specialLerp(1.0, 0.55, u1), specialLerp(0.17, 0.27, specialSmooth(u1))),
-          tgt: tg, fov: 36, roll: side * 0.02
-        };
-      };
-    } else if (kind === 'crane') {
-      const dHigh = Math.max((b.r * 1.9 + 10) * dm * ZOOM_OUT, unitFit(b, 38, 1.2));
-      const dLow = Math.max((b.r * 1.5 + 8) * dm * ZOOM_OUT, unitFit(b, 38, 1.15));
-      pose = t => {
-        const u1 = prog(t);
-        const e = specialSmooth(u1);
-        const tg = mixTip(t, 0.5);
-        return {
-          pos: orbitPos(tg, specialLerp(dHigh, dLow, e), a0 + side * 0.8 * u1, specialLerp(1.3, 0.52, e)),
-          tgt: tg, fov: 38, roll: 0
-        };
-      };
-    } else if (kind === 'macro') {
-      // Gros plan sur la pointe, mais à une distance confortable : on garde le contexte autour du trait
-      pose = t => {
-        const u1 = prog(t);
-        const tg = mixTip(t, 0.95);
-        return {
-          pos: orbitPos(tg, Math.max((10 + b.r * 0.5) * dm * specialLerp(1.15, 0.95, u1), fitDist(34) * 0.35), a0 + side * 0.95 * u1, specialLerp(0.56, 0.34, specialSmooth(u1))),
-          tgt: tg, fov: 34, roll: -side * 0.025 * Math.sin(u1 * 3)
-        };
-      };
-    } else {
-      const dTop = Math.max((b.r * 2.3 + 11) * dm * ZOOM_OUT, unitFit(b, 42, 1.2));
-      pose = t => {
-        const u1 = prog(t);
-        const tg = [b.cx, b.cy, Z];
-        return {
-          pos: orbitPos(tg, dTop, a0 + side * 1.0 * u1, specialLerp(0.62, 0.9, specialSmooth(u1))),
-          tgt: tg, fov: 42, roll: 0
-        };
-      };
-    }
-    shots.push({ begin: u.begin, pose: pose });
+    };
+    // Distance de cadrage : on recule tant que l'objet ne tient pas en entier dans l'image, du début à la fin de la scène
+    const fits = dist => [0, 0.25, 0.5, 0.75, 1].every(k => {
+      const vp = specialCamera(poseWith(s.begin + len * k, dist), aspect).vp;
+      return [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1]].every(c => {
+        const x = c[0] + (c[0] < b.cx ? -0.7 : 0.7);
+        const y = c[1] + (c[1] < b.cy ? -0.7 : 0.7);
+        const w = vp[3] * x + vp[7] * y + vp[11] * Z + vp[15];
+        const sx1 = (vp[0] * x + vp[4] * y + vp[8] * Z + vp[12]) / w;
+        const sy1 = (vp[1] * x + vp[5] * y + vp[9] * Z + vp[13]) / w;
+        return w > 0 && Math.abs(sx1) < 0.86 && Math.abs(sy1) < 0.86;
+      });
+    });
+    let dist = unitFit(view.fov);
+    for (let n = 0; n < 60 && !fits(dist); n++) dist *= 1.05;
+    shots.push({ begin: s.begin, pose: t => poseWith(t, dist) });
   });
 
-  // Fin : dès que le schéma est complet, élan rapide et direct vers le plan 2D de face (sans plan incliné), puis plan fixe
+  // Fin : coupe sur la structure complète, vue de face, puis la caméra recule doucement jusqu'au plan fixe
   const gc = [all.cx, all.cy, 0.2];
   const planDist = fitDist(30);
   shots.push({
     begin: sched.pullStart,
     pose: t => {
-      const u1 = specialSmoother((t - sched.pullStart) / SPECIAL_PULL);
+      // Ralentit en arrivant : pas de départ mécanique
+      const u1 = 1 - Math.pow(1 - specialClamp((t - sched.pullStart) / SPECIAL_PULL, 0, 1), 2);
       return {
-        pos: [gc[0], gc[1], specialLerp(planDist * 1.4, planDist, u1)],
-        tgt: gc, fov: specialLerp(36, 30, u1), roll: 0
+        pos: [gc[0], gc[1], planDist * specialLerp(0.91, 1, u1)],
+        tgt: gc, fov: 30, roll: 0
       };
     }
   });
@@ -10146,15 +10172,13 @@ function specialCompile(data, aspect) {
     }
   });
 
-  // Durées des plans et fenêtres de fondu enchaîné
+  // Durées des plans
   shots.forEach((s, i) => {
     const next = shots[i + 1];
     s.len = next ? next.begin - s.begin : 99;
   });
-  shots.forEach((s, i) => {
-    const next = shots[i + 1];
-    s.win = next ? Math.min(1.0, 0.42 * s.len, 0.42 * Math.min(next.len, 99)) : 0;
-  });
+  // Aucune fenêtre de mélange entre deux plans : l'image change d'un coup
+  shots.forEach(s => { s.win = 0; });
 
   const shake = (t, amp) => [
     (Math.sin(t * 1.31) + Math.sin(t * 2.17 + 1.3) * 0.5) * amp,
@@ -10163,30 +10187,12 @@ function specialCompile(data, aspect) {
   ];
 
   const poseAt = t => {
-    let a = null;
-    for (let i = 0; i < shots.length; i++) {
-      const s = shots[i];
-      const next = shots[i + 1];
-      if (next && t >= next.begin - s.win / 2 && t < next.begin + s.win / 2) {
-        const k = specialSmoother((t - (next.begin - s.win / 2)) / s.win);
-        const p = s.pose(t);
-        const q = next.pose(t);
-        a = {
-          pos: [0, 1, 2].map(j => specialLerp(p.pos[j], q.pos[j], k)),
-          tgt: [0, 1, 2].map(j => specialLerp(p.tgt[j], q.tgt[j], k)),
-          fov: specialLerp(p.fov, q.fov, k),
-          roll: specialLerp(p.roll, q.roll, k)
-        };
-        break;
-      }
-    }
-    if (!a) {
-      let cur = shots[0];
-      for (let i = 0; i < shots.length; i++) if (shots[i].begin <= t) cur = shots[i];
-      a = cur.pose(t);
-    }
-    // Caméra à l'épaule : légère, éteinte dans le plan final
-    const calm = 1 - specialSmooth((t - sched.grandStart) / 3.5);
+    // Le plan en cours, et lui seul : la caméra ne voyage jamais d'un objet à l'autre
+    let cur = shots[0];
+    for (let i = 0; i < shots.length; i++) if (shots[i].begin <= t) cur = shots[i];
+    const a = cur.pose(t);
+    // Respiration très légère de la caméra, éteinte dans le plan final
+    const calm = t < sched.grandStart ? 0.35 : 0;
     const d = Math.hypot(a.pos[0] - a.tgt[0], a.pos[1] - a.tgt[1], a.pos[2] - a.tgt[2]);
     const sh = shake(t, 0.006 * d * calm);
     a.pos = [a.pos[0] + sh[0], a.pos[1] + sh[1], Math.max(0.55, a.pos[2] + sh[2])];
@@ -10194,8 +10200,17 @@ function specialCompile(data, aspect) {
     return a;
   };
 
+  // Lumière de l'image : 1 en temps normal, 0 au creux d'un fondu au noir
+  const lightAt = t => {
+    let light = 1;
+    sched.scenes.forEach(s => {
+      if (s.fade) light = Math.min(light, specialSmooth(Math.abs(t - s.begin) / SPECIAL_FADE));
+    });
+    return light;
+  };
+
   return {
-    data: data, items: items, sched: sched, all: all, poseAt: poseAt, tipAt: tipAt,
+    data: data, items: items, sched: sched, all: all, poseAt: poseAt, tipAt: tipAt, lightAt: lightAt,
     total: sched.total, shots: shots, ease: ease
   };
 }
@@ -10457,10 +10472,12 @@ in vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
 uniform float uBloomAmt;
+uniform float uLight;
 out vec4 outColor;
 void main() {
   vec3 col = texture(uScene, vUv).rgb + texture(uBloom, vUv).rgb * uBloomAmt;
-  outColor = vec4(col, 1.0);
+  // Fondu au noir : l'image s'éteint vers le fond de l'application (#121212)
+  outColor = vec4(mix(vec3(18.0 / 255.0), col, uLight), 1.0);
 }`;
 
 class SpecialRenderer {
@@ -10891,6 +10908,7 @@ class SpecialRenderer {
     gl.uniform1i(p.u.uScene, 0);
     gl.uniform1i(p.u.uBloom, 1);
     gl.uniform1f(p.u.uBloomAmt, 0.85 + 0.35 * finale);
+    gl.uniform1f(p.u.uLight, cin.lightAt(T));
     this.drawFull(p);
     gl.activeTexture(gl.TEXTURE0);
   }
