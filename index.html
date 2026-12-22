@@ -4908,9 +4908,8 @@ function forge() {
 function forgeTryStroke() {
   const kit = forge();
   if (!kit) return;
-  kit.begin(0);
   for (let i = 0; i < 9; i++) {
-    setTimeout(() => kit.step((i - 4) * 0.12, 0.16, i === 5, i === 8), 40 + i * 120);
+    setTimeout(() => kit.step((i - 4) * 0.12, 0.16, i === 5, i === 8, 1), 40 + i * 120);
   }
 }
 
@@ -5077,7 +5076,7 @@ function signatureRuntimeFactory() {
 
   // ===== Sons du tracé : fins et modernes, comme une révélation de logo. Tout est calculé ici (aucun fichier son) =====
   // Un tracé = un seul faisceau continu qui glisse du début à la fin (jamais un son par carreau) ;
-  // un point = un tap profond et net. route(noeud, envoi) branche un son vers la sortie et la réverbération.
+  // plusieurs tracés en même temps = un faisceau chacun, indépendants ; un point = un tap profond et net. route(noeud, envoi) branche un son vers la sortie et la réverbération.
   function forgeKit(ctx, route) {
     var rate = ctx.sampleRate;
     var seed = 20261;
@@ -5147,10 +5146,9 @@ function signatureRuntimeFactory() {
       return f;
     }
 
-    // ----- Le faisceau : créé une fois, il s'allume et s'éteint avec les tracés -----
-    var beam = null;
-    var lit = false;
-    var tune = 700;
+    // ----- Les faisceaux : un par tracé en cours, réutilisés quand ils sont éteints (6 au plus) -----
+    var beams = [];
+    var FULL = 0.62;
     var lastPoint = -9;
 
     function makeBeam() {
@@ -5186,28 +5184,41 @@ function signatureRuntimeFactory() {
       level.connect(out);
       route(out, 0.3);
       [a, b, flicker, air].forEach(function (n) { n.start(); });
-      return { gain: level.gain, tones: [a.frequency, b.frequency], thin: thin.frequency, band: band.frequency, pan: out.pan || null };
+      return { gain: level.gain, tones: [a.frequency, b.frequency], thin: thin.frequency, band: band.frequency, pan: out.pan || null, id: null, free: 0, tune: 700 };
     }
-    function aim(freq, at, time) {
+    function aim(beam, freq, at, time) {
       beam.tones.forEach(function (p) { p.setTargetAtTime(freq, at, time); });
       beam.thin.setTargetAtTime(freq * 3.6, at, time);
     }
+    function find(id) {
+      return beams.filter(function (b) { return b.id === id; })[0] || null;
+    }
+    // À plusieurs, chacun baisse un peu : l'ensemble garde la même force
+    function level() {
+      return FULL / Math.sqrt(Math.max(1, beams.filter(function (b) { return b.id !== null; }).length));
+    }
 
-    function ignite(pan) {
+    function ignite(pan, id) {
       var now = ctx.currentTime;
-      beam = beam || makeBeam();
-      lit = true;
-      tune = 560 + rnd() * 160;
+      var beam = beams.filter(function (b) { return b.id === null && b.free <= now; })[0];
+      if (!beam) {
+        if (beams.length >= 6) return null;
+        beam = makeBeam();
+        beams.push(beam);
+      }
+      beam.id = id;
+      beam.tune = 560 + rnd() * 160;
       beam.gain.cancelScheduledValues(now);
       beam.tones.concat([beam.thin, beam.band]).forEach(function (p) { p.cancelScheduledValues(now); });
       if (beam.pan) beam.pan.setTargetAtTime(pan || 0, now, 0.01);
       // Allumage : la hauteur tombe vite sur le fil, puis monte doucement pendant tout le tracé
-      beam.tones.forEach(function (p) { p.setValueAtTime(tune * 2.6, now); });
+      beam.tones.forEach(function (p) { p.setValueAtTime(beam.tune * 2.6, now); });
       beam.thin.setValueAtTime(7000, now);
-      aim(tune, now, 0.035);
-      aim(tune * 1.7, now + 0.2, 2.6);
+      aim(beam, beam.tune, now, 0.035);
+      aim(beam, beam.tune * 1.7, now + 0.2, 2.6);
       beam.band.setTargetAtTime(5600, now, 0.05);
-      beam.gain.setTargetAtTime(0.62, now, 0.02);
+      beam.gain.setTargetAtTime(level(), now, 0.02);
+      return beam;
     }
 
     return {
@@ -5224,32 +5235,35 @@ function signatureRuntimeFactory() {
         puff(out, t, 'bandpass', 7200, 1.2, 0.02, 0.004, 0.16);
         route(out, 0.22);
       },
-      // Début d'un tracé : le faisceau s'allume
-      begin: ignite,
       // Le tracé avance : le même faisceau continue, sans nouvelle attaque.
+      // id : l'objet tracé (un faisceau par objet) ; il s'allume tout seul au premier carreau.
       // hold : durée jusqu'au carreau suivant (s) ; corner : le trait tourne ; last : fin du tracé
-      step: function (pan, hold, corner, last) {
-        if (!lit) ignite(pan);
+      step: function (pan, hold, corner, last, id) {
+        id = id || 0;
+        var beam = find(id) || ignite(pan, id);
+        if (!beam) return;
+        var full = level();
         var now = ctx.currentTime;
         var end = now + hold;
         if (beam.pan) beam.pan.setTargetAtTime(pan || 0, now, 0.08);
         beam.gain.cancelScheduledValues(now);
-        beam.gain.setTargetAtTime(0.62, now, 0.05);
+        beam.gain.setTargetAtTime(full, now, 0.05);
         // Dans un angle, la lumière accroche : un éclat bref dans l'air, pas un coup
         if (corner) {
           beam.band.cancelScheduledValues(now);
           beam.band.setTargetAtTime(9500, now, 0.012);
           beam.band.setTargetAtTime(5600, now + 0.05, 0.09);
-          beam.gain.setTargetAtTime(0.8, now, 0.01);
-          beam.gain.setTargetAtTime(0.62, now + 0.05, 0.08);
+          beam.gain.setTargetAtTime(full * 1.3, now, 0.01);
+          beam.gain.setTargetAtTime(full, now + 0.05, 0.08);
         }
         // Si rien ne suit, il s'éteint tout seul en douceur
         beam.gain.setTargetAtTime(0, Math.max(end, now + 0.06), last ? 0.07 : 0.05);
         if (last) {
           // Fin : le fil file vers l'aigu en s'éteignant, avec un léger scellé
-          lit = false;
+          beam.id = null;
+          beam.free = end + 0.5;
           beam.tones.concat([beam.thin]).forEach(function (p) { p.cancelScheduledValues(now); });
-          aim(tune * 3.4, end - 0.03, 0.1);
+          aim(beam, beam.tune * 3.4, end - 0.03, 0.1);
           var out = panner(pan);
           puff(out, end, 'highpass', 6500, 0.5, 0.035, 0.005, 0.22);
           glide(out, end, 240, 130, 0.05, 0.09, 0.004, 0.09);
@@ -5319,6 +5333,27 @@ function signatureRuntimeFactory() {
     });
   }
 
+  // Pour chaque élément : l'objet auquel il appartient (carreaux reliés entre eux), le temps jusqu'à son carreau
+  // suivant, et s'il termine le tracé (plus rien ensuite, ou une pause de plus de `rest`)
+  function strokeVoices(items, tKey, rest) {
+    var key = function (c) { return Math.round(c[0] * 100) + ',' + Math.round(c[1] * 100); };
+    var owner = {};
+    var latest = {};
+    var out = items.map(function (it, i) {
+      var id = it.s ? undefined : owner[key(it.f[0])];
+      if (id === undefined) id = i + 1;
+      owner[key(it.to)] = id;
+      return { id: id, gap: Infinity, last: true };
+    });
+    for (var i = items.length - 1; i >= 0; i--) {
+      var v = out[i];
+      if (latest[v.id] !== undefined) v.gap = latest[v.id] - items[i][tKey];
+      v.last = v.gap > rest;
+      if (!items[i].s) latest[v.id] = items[i][tKey];
+    }
+    return out;
+  }
+
   // Sons du moteur : sortie, réverbération, et les sons du tracé branchés dessus
   function makeAudio() {
     var AC = window.AudioContext || window.webkitAudioContext;
@@ -5371,16 +5406,11 @@ function signatureRuntimeFactory() {
       return forge;
     }
 
-    // Un tracé : le faisceau s'allume, glisse sans coupure, puis s'éteint
-    var opened = false;
-    function stroke(pan, hold, corner, last) {
+    // Un tracé : chaque objet a son faisceau, qui s'allume, glisse sans coupure, puis s'éteint
+    function stroke(pan, hold, corner, last, id) {
       forge = forge || forgeKit(ctx, route);
-      if (!opened) {
-        opened = true;
-        forge.begin(pan);
-      }
-      forge.step(pan, hold, corner, last);
-      if (last) opened = false;
+      if (!forge) return;
+      forge.step(pan, hold, corner, last, id);
     }
 
     return { ctx: ctx, dot: dot, stroke: stroke, stream: streamDest.stream };
@@ -5458,6 +5488,8 @@ function sigScale(img, tw, th) {
     });
     // Trait continu : durée de parcours de chaque lien
     var flows = strokeFlow(items, 't', 'd');
+    // À quel objet appartient chaque élément : un faisceau sonore par objet
+    var voices = strokeVoices(items, 't', 800);
 
     var snd = opts.sound;
     if (snd === true) snd = { dots: true, strokes: true };
@@ -5670,11 +5702,8 @@ if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
         return;
       }
       if (!snd.strokes) return;
-      var next = items[i + 1];
-      var gap = next ? (next.t - it.t) / 1000 / speed : 0.25;
-      // Fin du tracé : plus rien ensuite, un nouveau départ, ou une vraie pause
-      var last = !next || !!next.s || gap > 0.8;
-      audio.stroke(pan, last ? 0.12 : gap + 0.04, forgeCorner(items, i), last);
+      var v = voices[i];
+      audio.stroke(pan, v.last ? flows[i] / 1000 / speed : v.gap / 1000 / speed + 0.04, forgeCorner(items, i), v.last, v.id);
     }
 
     function reset() {
@@ -5882,6 +5911,7 @@ if (sigImg && data.sig && sigImg.complete && sigImg.naturalWidth) {
     forgeKit: forgeKit,
     forgeCorner: forgeCorner,
     strokeFlow: strokeFlow,
+    strokeVoices: strokeVoices,
 
     // target : un canvas, ou un conteneur (un canvas y est ajouté)
     create: function (target, opts) {
@@ -9970,7 +10000,24 @@ function specialBuildData() {
   const sequence = getReadingSequence();
   if (!sequence.length) return null;
 
-  const plan = buildInkPlan(sequence, 95);
+  // Un plan de tracé par ordre de lecture : ils se joueront ensemble, chacun de son côté.
+  // Une copie du bouton 4 suit l'ordre de sa forme d'origine.
+  const laneOf = entry => {
+    const source = fourCopySrc.has(entry.groupId) ? groups.find(g => g.id === fourCopySrc.get(entry.groupId)) : null;
+    return source && !source.loose ? orderPosition(source.ord) : (source ? -1 : entry.lane);
+  };
+  const lanes = new Map();
+  sequence.forEach(entry => {
+    const lane = laneOf(entry);
+    if (!lanes.has(lane)) lanes.set(lane, []);
+    lanes.get(lane).push(entry);
+  });
+  const plan = { items: [] };
+  const laneAt = new Map();
+  Array.from(lanes.keys()).sort((p, q) => p - q).forEach(lane => {
+    lanes.get(lane).forEach(entry => laneAt.set(entry.cellIndex, lane));
+    buildInkPlan(lanes.get(lane), 95, true).items.forEach(it => plan.items.push(Object.assign(it, { lane: lane })));
+  });
   let minC = Infinity, maxC = -Infinity, minR = Infinity, maxR = -Infinity;
   plan.items.forEach(it => {
     [it.to].concat(it.froms).forEach(idx => {
@@ -9995,9 +10042,32 @@ function specialBuildData() {
     return [dx * cos - dy * sin, -(dx * sin + dy * cos)];
   };
 
+  const bridges = [];
+  const planAt = new Map();
+  plan.items.forEach((it, n) => planAt.set(it.to, n));
+  if (lanes.size > 1) {
+    plan.items.forEach((it, n) => {
+      if (it.to >= FREE_BASE) return;
+      const row = Math.floor(it.to / cols);
+      const col = it.to % cols;
+      const near = (dr, dc) => (row + dr < 0 || row + dr >= rows || col + dc < 0 || col + dc >= cols) ? -1 : (row + dr) * cols + col + dc;
+      [[0, 1], [1, 0], [1, 1], [1, -1]].forEach(o => {
+        const other = near(o[0], o[1]);
+        if (!laneAt.has(other) || laneAt.get(other) === it.lane) return;
+        // En diagonale : seulement si aucun des deux carreaux voisins n'existe
+        if (o[0] && o[1] && (laneAt.has(near(o[0], 0)) || laneAt.has(near(0, o[1])))) return;
+        bridges.push([n, planAt.get(other)]);
+      });
+    });
+  }
+
   return {
     k: typeof thicknessFactor === 'function' ? thicknessFactor() : 1,
-    items: plan.items.map(it => ({
+    // Contacts entre deux ordres : reliés par celui des deux carreaux qui arrive en dernier
+    bridges: bridges,
+    items: plan.items.map((it, n) => ({
+      n: n,
+      lane: it.lane,
       g: it.groupId,
       to: world(it.to),
       f: it.froms.map(world),
@@ -10016,22 +10086,32 @@ const SPECIAL_SWING = 0.45;
 const strokeFlow = signatureRuntimeFactory().strokeFlow;
 
 // Montage du temps : chaque tracé est étiré pour laisser vivre la caméra ; les points isolés forment une seule "constellation"
+// Plusieurs ordres de lecture : à chaque étape, chacun trace son objet en même temps que les autres ; ils partent et arrivent ensemble
 // sp > 1 accélère le tout (pour tenir dans SPECIAL_MAX_SECONDS)
 function specialSchedule(data, sp) {
   const items = data.items;
+  // Ordre de lecture d'origine, ordre par ordre (la fin de cette fonction les range par heure d'apparition)
+  items.sort((a, b) => a.n - b.n);
   const elems = [];
+  const elemOf = new Map();
   items.forEach((it, i) => {
-    const last = elems[elems.length - 1];
-    if (last && last.g === it.g) last.idx.push(i);
-    else elems.push({ g: it.g, idx: [i] });
+    const key = it.lane + '|' + it.g;
+    if (!elemOf.has(key)) {
+      elemOf.set(key, { lane: it.lane, idx: [] });
+      elems.push(elemOf.get(key));
+    }
+    elemOf.get(key).idx.push(i);
   });
 
   const units = [];
+  const laneUnits = new Map();
   elems.forEach(e => {
-    const isDot = e.idx.length === 1 && items[e.idx[0]].s === 1;
-    const last = units[units.length - 1];
-    if (isDot && last && last.kind === 'dots') last.idx.push(e.idx[0]);
-    else units.push({ kind: isDot ? 'dots' : 'stroke', idx: e.idx.slice() });
+    if (!laneUnits.has(e.lane)) laneUnits.set(e.lane, []);
+    const list = laneUnits.get(e.lane);
+    const isDot = e.idx.every(i => items[i].s === 1);
+    const last = list[list.length - 1];
+    if (isDot && last && last.kind === 'dots') last.idx.push(...e.idx);
+    else list.push({ kind: isDot ? 'dots' : 'stroke', idx: e.idx.slice() });
   });
 
   // Vitesses choisies dans les options : le film les respecte (tracés et points)
@@ -10039,43 +10119,101 @@ function specialSchedule(data, sp) {
   const dotF = (typeof INK_SPEEDS !== 'undefined' && INK_SPEEDS[inkOptions.dotSpeed]) || 1;
 
   let cursor = SPECIAL_INTRO;
-  units.forEach(u => {
-    u.start = cursor;
-    let end = cursor;
+  // Pose un objet à partir de `at` ; stretch > 1 le ralentit. Renvoie l'heure de fin.
+  const place = (u, at, stretch) => {
+    let end = at;
+    u.idx.forEach(i => { items[i].dot = u.kind === 'dots'; });
 
     if (u.kind === 'stroke') {
-      const t0 = items[u.idx[0]].t;
-      let t1 = t0;
-      u.idx.forEach(i => { t1 = Math.max(t1, items[i].t + items[i].d); });
+      let t0 = Infinity;
+      let t1 = 0;
+      u.idx.forEach(i => {
+        t0 = Math.min(t0, items[i].t);
+        t1 = Math.max(t1, items[i].t + items[i].d);
+      });
       const span = Math.max(0.2, t1 - t0);
-      const total = Math.min(14, Math.max(0.9, span * 1.3)) / sp;
+      const total = Math.min(14, Math.max(0.9, span * 1.3)) / sp * stretch;
       const scale = total / span;
       u.idx.forEach(i => {
         const it = items[i];
         // Le trait part en douceur, file, puis ralentit avant d'arriver
         const w = specialClamp((it.t - t0) / Math.max(0.001, t1 - t0), 0, 1);
-        it.T = cursor + (w + SPECIAL_SWING * Math.sin(2 * Math.PI * w) / (2 * Math.PI)) * total;
+        it.T = at + (w + SPECIAL_SWING * Math.sin(2 * Math.PI * w) / (2 * Math.PI)) * total;
         it.D = Math.max(0.2, it.d * scale);
         end = Math.max(end, it.T + it.D);
       });
     } else {
-      let gap = 0.42 * dotF / sp;
-      let at = cursor;
+      let gap = 0.42 * dotF / sp * stretch;
+      let next = at;
       u.idx.forEach(i => {
         const it = items[i];
-        it.T = at;
+        it.T = next;
         it.D = Math.max(0.3, 0.55 * dotF);
         end = Math.max(end, it.T + it.D);
-        at += Math.max(0.04, gap);
+        next += Math.max(0.04, gap);
         gap *= 0.82;
       });
     }
+    return end;
+  };
 
-    u.idx.forEach(i => { items[i].dot = u.kind === 'dots'; });
-    u.end = end;
-    u.begin = u.start - 0.55;
-    cursor = end + Math.max(0.35, 1.1 * strokeF / sp);
+  // Étapes : un objet par ordre, tous ensemble. Un ordre qui aurait fini trop tôt enchaîne ses objets courts, puis ralentit un peu.
+  const pause = Math.max(0.35, 0.6 * strokeF / sp);
+  const run = tracks => {
+    while (tracks.some(list => list.length)) {
+      const beat = tracks.filter(list => list.length).map(list => {
+        const u = list.shift();
+        return { units: [u], rest: list, time: place(u, 0, 1) };
+      });
+      const target = Math.max(...beat.map(b => b.time));
+      beat.forEach(b => {
+        while (b.rest.length) {
+          const more = pause + place(b.rest[0], 0, 1);
+          if (b.time + more > target * 1.1) break;
+          b.units.push(b.rest.shift());
+          b.time += more;
+        }
+      });
+      const whole = { kind: 'dots', idx: [], start: cursor, end: cursor };
+      beat.forEach(b => {
+        const stretch = specialClamp(target / b.time, 1, 1.8);
+        let at = cursor;
+        b.units.forEach(u => {
+          const end = place(u, at, stretch);
+          whole.end = Math.max(whole.end, end);
+          whole.idx.push(...u.idx);
+          if (u.kind === 'stroke') whole.kind = 'stroke';
+          at = end + pause * stretch;
+        });
+      });
+      whole.begin = whole.start - 0.55;
+      units.push(whole);
+      cursor = whole.end + Math.max(0.35, 1.1 * strokeF / sp);
+    }
+  };
+  run(Array.from(laneUnits.keys()).filter(lane => lane >= 0).map(lane => laneUnits.get(lane)));
+  // Les carreaux sans Début viennent après tous les ordres
+  run(Array.from(laneUnits.keys()).filter(lane => lane < 0).map(lane => laneUnits.get(lane)));
+
+  // Contacts entre deux ordres : le carreau qui arrive en dernier se relie à l'autre
+  items.forEach(it => {
+    if (it.own) it.f = it.own;
+    else it.own = it.f;
   });
+  (data.bridges || []).forEach(pair => {
+    const p = items[pair[0]];
+    const q = items[pair[1]];
+    const late = p.T >= q.T ? p : q;
+    late.f = late.f.concat([(late === p ? q : p).to]);
+  });
+
+  // Tout le film lit les éléments par heure d'apparition
+  const order = items.map((it, i) => i).sort((p, q) => items[p].T - items[q].T || p - q);
+  const rank = [];
+  order.forEach((from, to) => { rank[from] = to; });
+  const sorted = order.map(i => items[i]);
+  sorted.forEach((it, i) => { items[i] = it; });
+  units.forEach(u => { u.idx = u.idx.map(i => rank[i]).sort((p, q) => p - q); });
 
   // Durée de parcours de chaque lien : il arrive exactement quand le suivant part
   strokeFlow(items, 'T', 'D').forEach((flow, i) => { items[i].F = flow; });
@@ -11367,22 +11505,20 @@ function specialPanOf(x) {
 function specialPlaySounds(prevT, T) {
   const u = specialUi;
   const items = u.cin.items;
+  const voices = u.cin.voices || (u.cin.voices = forgeRuntime.strokeVoices(items, 'T', 0.5));
 
   while (u.soundIdx < items.length && items[u.soundIdx].T <= T) {
     const i = u.soundIdx;
     const it = items[i];
-    const next = items[i + 1];
     if (T - it.T < 0.3 && specialSoundsOn()) {
       const kit = forge();
       const pan = specialPanOf(it.to[0]);
       if (kit && it.dot) {
         if (inkOptions.dots) kit.point(pan);
       } else if (kit && inkOptions.strokes) {
-        // Des objets collés s'enchaînent dans le même faisceau : seule une vraie pause l'éteint
-        const last = !next || !!next.s || next.T - it.T > 0.5;
-        const hold = last ? it.F : Math.max(0.05, next.T - it.T) + 0.04;
-        if (it.s) kit.begin(pan);
-        else kit.step(pan, hold, forgeRuntime.forgeCorner(items, i), last);
+        // Un faisceau par objet : plusieurs ordres de lecture sonnent ensemble, sans se couper
+        const v = voices[i];
+        if (!it.s) kit.step(pan, v.last ? it.F : v.gap + 0.04, forgeRuntime.forgeCorner(items, i), v.last, v.id);
       }
     }
     u.soundIdx++;
