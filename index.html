@@ -1921,7 +1921,7 @@
     <button type="button" class="proj-btn" id="moveClearBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="3 3"/><path d="M9 9l6 6M15 9l-6 6"/></svg><span>Désélectionner</span></button>
     <button type="button" class="proj-btn mv-ratio" id="moveRatioBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg><span>Ratio</span></button>
     <button type="button" class="proj-btn mv-group" id="moveGroupBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="9" height="9" rx="2"/><rect x="12" y="12" width="9" height="9" rx="2"/></svg><span>Grouper</span></button>
-    <button type="button" class="proj-btn mv-ungroup" id="moveUngroupBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><path d="M14 10l6-6M16 4h4v4"/></svg><span>Séparer</span></button>
+    <button type="button" class="proj-btn mv-ungroup" id="moveUngroupBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><path d="M14 10l6-6M16 4h4v4"/></svg><span>Dégrouper</span></button>
     <button type="button" class="proj-btn mv-dup" id="moveDupBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Dupliquer</span></button>
     <button type="button" class="proj-btn mv-goodie" id="moveGoodieBtn" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 16.9l-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8z"/></svg><span>Vers Goodies</span></button>
   </div>
@@ -2686,9 +2686,16 @@ moveRatioApply.addEventListener('click', () => {
   const plan = ratioState.plan;
   if (!plan || !plan.valid || plan.same) return;
   applyScalePlan(plan);
+  // Des éléments redimensionnés ensemble restent un seul groupe (Dégrouper les libère)
+  const resized = plan.entries.map(e => e.g);
+  const grouped = resized.length > 1;
+  if (grouped && !(resized[0].bundle && resized.every(g => g.bundle === resized[0].bundle))) {
+    const next = groups.reduce((m, g) => Math.max(m, g.bundle || 0), 0) + 1;
+    resized.forEach(g => { g.bundle = next; });
+  }
   ratioClose();
   updateAll();
-  showToast('Taille de la sélection modifiée');
+  showToast(grouped ? 'Taille modifiée : la sélection est groupée' : 'Taille de la sélection modifiée');
   if (navigator.vibrate) navigator.vibrate(15);
 });
 
@@ -2716,7 +2723,7 @@ function ungroupSelection() {
   });
   if (count === 0) return;
   updateAll();
-  showToast(count + (count > 1 ? ' éléments séparés' : ' élément séparé'));
+  showToast(count + (count > 1 ? ' éléments dégroupés' : ' élément dégroupé'));
   if (navigator.vibrate) navigator.vibrate(15);
 }
 
