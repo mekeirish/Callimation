@@ -1780,6 +1780,15 @@
     </div>
   </div>
 </div>
+<div class="np-overlay" id="orderDelModal" hidden>
+  <div class="np-sheet" role="dialog" aria-modal="true" aria-labelledby="orderDelTitle">
+    <div class="np-title" id="orderDelTitle">Supprimer l'ordre</div>
+    <div class="order-del-text" id="orderDelText"></div>
+    <button type="button" class="np-btn np-ok" id="orderDelKeep">Garder les formes</button>
+    <button type="button" class="np-btn order-del-all" id="orderDelAll">Supprimer aussi les formes</button>
+    <button type="button" class="np-btn" id="orderDelCancel">Annuler</button>
+  </div>
+</div>
 <div class="np-overlay" id="goodiesModal" hidden>
   <div class="np-sheet goodies-sheet" role="dialog" aria-modal="true" aria-labelledby="goodiesTitle">
     <div class="goodies-head">
@@ -3353,10 +3362,9 @@ function freeDragStop(commit) {
   if (currentTool === 'move') {
     toggleMoveGroup(id);
   } else if (currentTool === 'eraser') {
-    groups = groups.filter(g => g.id !== id);
-    moveSel.delete(id);
-    updateAll();
-    if (navigator.vibrate) navigator.vibrate(15);
+    // La Gomme vide tout le carreau touché, pas seulement l'objet sous le doigt
+    const cell = rulerCellAt(freeDrag.startX, freeDrag.startY);
+    if (cell) eraseCell(cell.col, cell.row, id);
   }
 }
 
@@ -3528,6 +3536,48 @@ function normalizeLoose() {
   Array.from(moveSel).forEach(id => {
     if (!groups.some(g => g.id === id)) moveSel.delete(id);
   });
+}
+// ===== Gomme : vide un carreau de la grille et retire tous les objets redimensionnés posés dessus =====
+// tappedId : l'objet sous le doigt, toujours retiré. Renvoie le nombre d'éléments touchés.
+function eraseCell(col, row, tappedId) {
+  // Un carreau d'objet est « dessus » s'il recouvre vraiment la case ; un simple contact de bord ne compte pas
+  const margin = 0.04;
+  const covers = free => {
+    const h = free.s / 2;
+    return free.pts.some((p, k) => {
+      const q = freePoint(free, k);
+      const x = q.col + 0.5;
+      const y = q.row + 0.5;
+      const mx = Math.min(margin, h);
+      return Math.min(x + h, col + 1) - Math.max(x - h, col) > mx && Math.min(y + h, row + 1) - Math.max(y - h, row) > mx;
+    });
+  };
+  const gone = new Set(groups.filter(g => g.free && (g.id === tappedId || covers(g.free))).map(g => g.id));
+  let count = gone.size;
+  if (count) {
+    groups = groups.filter(g => !gone.has(g.id));
+    gone.forEach(id => moveSel.delete(id));
+  }
+
+  const i = row * cols + col;
+  const startGroup = groups.find(g => g.startIndex === i);
+  if (startGroup) {
+    // Le Début disparaît, les carreaux collés à lui restent
+    releaseStart(startGroup);
+    count++;
+  } else {
+    const owner = groups.find(g => g.normalIndices.includes(i));
+    if (owner) {
+      owner.normalIndices = owner.normalIndices.filter(idx => idx !== i);
+      count++;
+    }
+  }
+
+  if (!count) return 0;
+  updateAll();
+  if (gone.size > 1) showToast(gone.size + ' éléments effacés sur ce carreau');
+  if (navigator.vibrate) navigator.vibrate(15);
+  return count;
 }
 // ===== Bouton Supprimer de la barre Sélectionner =====
 // Crée le bouton à côté de Dupliquer, avec le même style, et supprime la sélection.
@@ -4322,15 +4372,55 @@ function moveOrder(id, dir) {
   if (navigator.vibrate) navigator.vibrate(15);
 }
 
-// Un ordre vide peut être supprimé (un ordre qui contient des Débuts ne l'est jamais : rien ne se perd)
-function deleteOrder(id) {
-  if (readingOrders.length < 2 || groupsOfOrder(id).length > 0) return;
+// Supprime un ordre. S'il contient des formes : keep = true les passe dans l'ordre voisin, keep = false les supprime avec lui.
+function deleteOrder(id, keep) {
   const pos = orderPosition(id);
+  if (readingOrders.length < 2 || pos < 0) return;
+  if (isPlaying) stopPlayback();
+  const list = groupsOfOrder(id);
+  if (keep) {
+    // Ordre précédent (ses formes passent avant), ou le suivant si c'est le premier
+    const host = readingOrders[pos > 0 ? pos - 1 : 1].id;
+    list.forEach(g => { g.ord = host; });
+    if (activeOrderId === id) activeOrderId = host;
+  } else {
+    const gone = new Set(list.map(g => g.id));
+    groups = groups.filter(g => !gone.has(g.id));
+    gone.forEach(gid => moveSel.delete(gid));
+  }
   readingOrders.splice(pos, 1);
   if (activeOrderId === id) activeOrderId = readingOrders[Math.min(pos, readingOrders.length - 1)].id;
   updateAll();
+  showToast('Ordre ' + (pos + 1) + ' supprimé');
   if (navigator.vibrate) navigator.vibrate(10);
 }
+// Croix d'un ordre : un ordre vide part tout de suite, sinon on demande ce que deviennent ses formes
+const orderDelModal = document.getElementById('orderDelModal');
+let orderDelId = null;
+
+function askDeleteOrder(id) {
+  const count = groupsOfOrder(id).length;
+  if (count === 0) {
+    deleteOrder(id, true);
+    return;
+  }
+  const pos = orderPosition(id);
+  const host = pos > 0 ? pos : 2;
+  orderDelId = id;
+  document.getElementById('orderDelTitle').textContent = 'Supprimer l\'ordre ' + (pos + 1) + ' ?';
+  document.getElementById('orderDelText').textContent = 'Il contient ' + count + (count > 1 ? ' formes.' : ' forme.')
+    + ' Si tu les gardes, elles passent dans l\'ordre ' + host + '.';
+  orderDelModal.hidden = false;
+}
+
+function answerDeleteOrder(keep) {
+  orderDelModal.hidden = true;
+  deleteOrder(orderDelId, keep);
+}
+document.getElementById('orderDelKeep').addEventListener('click', () => answerDeleteOrder(true));
+document.getElementById('orderDelAll').addEventListener('click', () => answerDeleteOrder(false));
+document.getElementById('orderDelCancel').addEventListener('click', () => { orderDelModal.hidden = true; });
+orderDelModal.addEventListener('click', (e) => { if (e.target === orderDelModal) orderDelModal.hidden = true; });
 
 // Choisit l'ordre où iront les prochains Débuts
 function selectOrder(id) {
@@ -4406,7 +4496,7 @@ function buildOrderSections() {
       };
       makeTool('Monter cet ordre', '▲', pos === 0, () => moveOrder(order.id, -1));
       makeTool('Descendre cet ordre', '▼', pos === readingOrders.length - 1, () => moveOrder(order.id, 1));
-      if (count === 0) makeTool('Supprimer cet ordre vide', '✕', false, () => deleteOrder(order.id), 'danger');
+      makeTool('Supprimer cet ordre', '✕', false, () => askDeleteOrder(order.id), 'danger');
 
       head.appendChild(title);
       head.appendChild(tools);
@@ -10742,25 +10832,14 @@ eraserBtn.addEventListener('click', () => {
 });
 undoBtn.addEventListener('click', undo);
 redoBtn.addEventListener('click', redo);
-// Gomme : un tap efface un carreau normal, ou toute la forme si c'est un Début
+// Gomme : un tap vide le carreau et retire tout ce qui est posé dessus (voir code:eraseCell)
 gridEl.addEventListener('click', (e) => {
   if (currentTool !== 'eraser') return;
   const cellEl = e.target.closest('.cell');
-  if (!cellEl) return;
-  const i = Number(cellEl.dataset.index);
+  const i = cellEl ? Number(cellEl.dataset.index) : -1;
+  if (i < 0) return;
 
-  const startGroup = groups.find(g => g.startIndex === i);
-  if (startGroup) {
-    // Le Début disparaît, les carreaux collés à lui restent
-    releaseStart(startGroup);
-  } else {
-    const owner = groups.find(g => g.normalIndices.includes(i));
-    if (!owner) return;
-    owner.normalIndices = owner.normalIndices.filter(idx => idx !== i);
-  }
-
-  updateAll();
-  if (navigator.vibrate) navigator.vibrate(15);
+  eraseCell(i % cols, Math.floor(i / cols));
 });
 // ===== Play Spécial : mise en scène (données, montage du temps, caméras) =====
 const SPECIAL_MAX_SECONDS = 80;
@@ -13186,6 +13265,17 @@ input,textarea,[contenteditable="true"]{
   color: #fcd34d;
   border-color: rgba(251, 191, 36, 0.5);
   background-color: rgba(251, 191, 36, 0.1);
+}
+/* Fenêtre : supprimer un ordre de lecture */
+.order-del-text {
+  font-size: 14px;
+  line-height: 1.45;
+  color: #d4d4d8;
+}
+.np-btn.order-del-all {
+  background-color: #b91c1c;
+  border-color: #dc2626;
+  color: #ffffff;
 }
 /* Finition haute qualité : boutons en relief, ombres douces, lisibilité, retour visuel au toucher */
 body {
