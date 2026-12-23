@@ -1786,6 +1786,17 @@
       <div class="np-title" id="goodiesTitle">Mes goodies</div>
       <button type="button" class="np-btn" id="goodiesClose">Fermer</button>
     </div>
+    <button type="button" class="goodies-sync" id="goodiesSync" aria-expanded="false" aria-controls="goodiesSetup"><i aria-hidden="true"></i><span id="goodiesSyncText">Vérification…</span></button>
+    <div class="goodies-setup" id="goodiesSetup" hidden>
+      <label for="goodiesRepo">Dépôt GitHub</label>
+      <input type="text" class="np-input" id="goodiesRepo" placeholder="compte/depot" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <label for="goodiesToken">Jeton GitHub (reste sur ce téléphone)</label>
+      <input type="password" class="np-input" id="goodiesToken" placeholder="github_pat_…" autocomplete="off">
+      <div class="np-actions">
+        <button type="button" class="np-btn" id="goodiesForget">Oublier le jeton</button>
+        <button type="button" class="np-btn np-ok" id="goodiesConnect">Connecter</button>
+      </div>
+    </div>
     <div class="goodies-list" id="goodiesList"></div>
   </div>
 </div>
@@ -8378,7 +8389,7 @@ ornAutoToggle.addEventListener('change', () => {
   ornSyncUi();
 });
 ornSyncUi();
-// ===== Goodies : bibliothèque de formes, commune à tous les projets =====
+// ===== Goodies : bibliothèque de formes, commune à tous les projets et sauvegardée dans le dépôt GitHub =====
 const GOODIES_KEY = 'grilleMultiDebuts.goodies.v1';
 const goodiesBtn = document.getElementById('goodiesBtn');
 const goodiesModal = document.getElementById('goodiesModal');
@@ -8392,23 +8403,185 @@ const barDeleteBtn = document.getElementById('barDeleteBtn');
 // Forme en attente d'un nom : nouvelle (id absent) ou renommée
 let goodieDraft = null;
 
+// ----- Mémoire : le fichier goodies.json du dépôt fait foi, le téléphone en garde une copie (utilisable hors ligne) -----
+// Chaque forme porte l'heure de sa dernière modification (at) ; une forme supprimée laisse une trace (gone),
+// pour qu'elle ne revienne pas depuis un autre appareil.
+const GOODIES_FILE = 'goodies.json';
+const GOODIES_GIT_KEY = 'grilleMultiDebuts.goodies.github';
+const goodiesSync = document.getElementById('goodiesSync');
+const goodiesSyncText = document.getElementById('goodiesSyncText');
+const goodiesSetup = document.getElementById('goodiesSetup');
+const goodiesRepo = document.getElementById('goodiesRepo');
+const goodiesToken = document.getElementById('goodiesToken');
+
+const goodieValid = g => g && typeof g.id === 'string' && (g.gone || (Array.isArray(g.parts) && g.parts.length > 0));
+
+let goodiesAll = [];
+try {
+  const kept = JSON.parse(localStorage.getItem(GOODIES_KEY) || '[]');
+  if (Array.isArray(kept)) goodiesAll = kept.filter(goodieValid);
+} catch (e) { }
+
 function goodiesLoad() {
-  try {
-    const list = JSON.parse(localStorage.getItem(GOODIES_KEY) || '[]');
-    return Array.isArray(list) ? list.filter(g => g && Array.isArray(g.parts) && g.parts.length) : [];
-  } catch (e) {
-    return [];
-  }
+  return goodiesAll.filter(g => !g.gone);
 }
 
-function goodiesStore(list) {
+function goodiesKeep(list) {
+  goodiesAll = list;
   try {
     localStorage.setItem(GOODIES_KEY, JSON.stringify(list));
-    return true;
-  } catch (e) {
-    showToast('Mémoire pleine : forme non enregistrée');
-    return false;
+  } catch (e) { }
+}
+
+// Ajoute ou remplace une forme (ou sa trace de suppression), puis envoie au dépôt
+function goodiesChange(goodie) {
+  const next = Object.assign({}, goodie, { at: Date.now() });
+  const list = goodiesAll.slice();
+  const pos = list.findIndex(g => g.id === next.id);
+  if (pos >= 0) list[pos] = next;
+  else list.unshift(next);
+  goodiesKeep(list);
+  goodiesPush();
+}
+
+// Réunit deux listes : pour une même forme, la modification la plus récente gagne
+function goodiesMerge(a, b) {
+  const byId = new Map();
+  a.concat(b).forEach(g => {
+    const old = byId.get(g.id);
+    if (!old || (g.at || 0) > (old.at || 0)) byId.set(g.id, g);
+  });
+  const born = g => parseInt(g.id, 36) || 0;
+  return Array.from(byId.values()).sort((x, y) => born(y) - born(x) || (x.id < y.id ? -1 : 1));
+}
+
+// ----- GitHub -----
+// Le dépôt est deviné d'après l'adresse de l'application : compte.github.io/Depot/
+function goodiesGit() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(GOODIES_GIT_KEY) || '{}') || {};
+  } catch (e) { }
+  const host = location.hostname.match(/^([^.]+)\.github\.io$/i);
+  const first = location.pathname.split('/')[1] || '';
+  const guess = host ? host[1] + '/' + (first && !first.includes('.') ? decodeURIComponent(first) : location.hostname) : '';
+  return { repo: saved.repo || guess, token: saved.token || '' };
+}
+
+function goodiesStatus(kind, text) {
+  goodiesSync.className = 'goodies-sync ' + kind;
+  goodiesSyncText.textContent = text;
+}
+
+function goodiesFail(status) {
+  const error = new Error(
+    status === 401 ? 'Jeton refusé ou expiré : touche ici pour le changer'
+    : status === 403 ? 'Accès refusé : le jeton doit pouvoir écrire dans ce dépôt'
+    : status === 404 ? 'Dépôt introuvable, ou jeton sans accès à ce dépôt'
+    : 'GitHub ne répond pas (' + status + ')');
+  error.status = status;
+  return error;
+}
+
+function goodiesFetch(git, path, options) {
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (git.token) headers.Authorization = 'Bearer ' + git.token;
+  return fetch('https://api.github.com/repos/' + git.repo + path, Object.assign({ headers: headers, cache: 'no-store' }, options));
+}
+
+// Lit goodies.json : { list, sha } ; liste vide si le fichier n'existe pas encore
+async function goodiesRead(git) {
+  const parse = text => {
+    // Un fichier illisible n'est jamais écrasé
+    let data = null;
+    try { data = JSON.parse(text); } catch (e) { }
+    if (!data || !Array.isArray(data.goodies)) throw new Error('goodies.json est illisible dans le dépôt : rien n\'a été modifié');
+    return data.goodies.filter(goodieValid);
+  };
+  const res = await goodiesFetch(git, '/contents/' + GOODIES_FILE);
+  if (res.status === 404) return { list: [], sha: null };
+  if (!res.ok) {
+    // Sans jeton, GitHub limite les lectures : on prend alors le fichier publié avec l'application
+    if (!git.token) {
+      const page = await fetch('./' + GOODIES_FILE + '?t=' + Date.now(), { cache: 'no-store' });
+      if (page.ok) return { list: parse(await page.text()), sha: null };
+    }
+    throw goodiesFail(res.status);
   }
+  const file = await res.json();
+  let content = file.content;
+  if (!content && file.size > 0) {
+    // Au-delà de 1 Mo, le contenu se lit à part
+    const blob = await goodiesFetch(git, '/git/blobs/' + file.sha);
+    if (!blob.ok) throw goodiesFail(blob.status);
+    content = (await blob.json()).content;
+  }
+  const bytes = Uint8Array.from(atob(content.replace(/\s/g, '')), c => c.charCodeAt(0));
+  return { list: parse(new TextDecoder().decode(bytes)), sha: file.sha };
+}
+
+function goodiesWrite(git, list, sha) {
+  const bytes = new TextEncoder().encode(JSON.stringify({ version: 1, goodies: list }));
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+  const body = { message: 'Goodies : mise à jour', content: btoa(raw) };
+  if (sha) body.sha = sha;
+  return goodiesFetch(git, '/contents/' + GOODIES_FILE, { method: 'PUT', body: JSON.stringify(body) });
+}
+
+// Lit le dépôt, réunit avec le téléphone, puis écrit seulement s'il manque quelque chose au dépôt
+async function goodiesRunSync() {
+  const git = goodiesGit();
+  if (!/^[^/\s]+\/[^/\s]+$/.test(git.repo)) {
+    goodiesStatus('wait', 'Sur ce téléphone seulement : touche ici pour connecter GitHub');
+    return;
+  }
+  goodiesStatus('wait', 'Synchronisation…');
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const remote = await goodiesRead(git);
+    const merged = goodiesMerge(goodiesAll, remote.list);
+    goodiesKeep(merged);
+    if (!goodiesModal.hidden) goodiesRender();
+    if (JSON.stringify(merged) === JSON.stringify(goodiesMerge(remote.list, []))) {
+      goodiesStatus(git.token ? 'ok' : 'wait', git.token
+        ? 'Sauvegardé dans ' + git.repo
+        : 'Lecture seule : touche ici pour ajouter ton jeton GitHub');
+      return;
+    }
+    if (!git.token) {
+      goodiesStatus('wait', 'Pas encore sauvegardé : touche ici pour connecter GitHub');
+      return;
+    }
+    const res = await goodiesWrite(git, merged, remote.sha);
+    // Le fichier a changé entre-temps (autre appareil) : on relit et on recommence
+    if (res.status === 409 || res.status === 422) continue;
+    if (!res.ok) throw goodiesFail(res.status);
+    if (JSON.stringify(goodiesAll) !== JSON.stringify(merged)) continue;
+    goodiesStatus('ok', 'Sauvegardé dans ' + git.repo);
+    return;
+  }
+  throw new Error('Dépôt occupé : nouvel essai à la prochaine ouverture');
+}
+
+// Une seule synchronisation à la fois ; une demande arrivée entre-temps est faite juste après
+let goodiesBusy = null;
+let goodiesAgain = false;
+function goodiesPush() {
+  if (goodiesBusy) {
+    goodiesAgain = true;
+    return goodiesBusy;
+  }
+  goodiesBusy = goodiesRunSync().catch(e => {
+    // Une panne de réseau n'a pas de code : la copie du téléphone partira plus tard
+    if (e instanceof TypeError) goodiesStatus('wait', 'Hors ligne : gardé sur le téléphone, envoi au retour du réseau');
+    else goodiesStatus('bad', e.message);
+  }).then(() => {
+    goodiesBusy = null;
+    if (!goodiesAgain) return null;
+    goodiesAgain = false;
+    return goodiesPush();
+  });
+  return goodiesBusy;
 }
 
 // Cadre d'une liste de morceaux, en carreaux
@@ -8506,12 +8679,9 @@ function goodieAskName(draft) {
 
 function goodieSaveName() {
   if (!goodieDraft) return;
-  const list = goodiesLoad();
   const name = goodieNameInput.value.trim() || goodieDraft.name;
-  const known = list.find(g => g.id === goodieDraft.id);
-  if (known) known.name = name;
-  else list.unshift(Object.assign({}, goodieDraft, { id: Date.now().toString(36), name: name }));
-  if (!goodiesStore(list)) return;
+  const known = !!goodieDraft.id;
+  goodiesChange(Object.assign({}, goodieDraft, { id: goodieDraft.id || Date.now().toString(36), name: name }));
   showToast(known ? 'Forme renommée' : '« ' + name + ' » ajoutée aux goodies');
   if (navigator.vibrate) navigator.vibrate(15);
   goodieNameModal.hidden = true;
@@ -8646,7 +8816,8 @@ function goodiesRender() {
           }, 2500);
           return;
         }
-        if (goodiesStore(goodiesLoad().filter(g => g.id !== goodie.id))) goodiesRender();
+        goodiesChange({ id: goodie.id, gone: true });
+        goodiesRender();
       })
     );
     card.append(use, tools);
@@ -8657,7 +8828,34 @@ function goodiesRender() {
 goodiesBtn.addEventListener('click', () => {
   goodiesRender();
   goodiesModal.hidden = false;
+  goodiesPush();
 });
+
+// Connexion au dépôt
+goodiesSync.addEventListener('click', () => {
+  const git = goodiesGit();
+  goodiesRepo.value = git.repo;
+  goodiesToken.value = git.token;
+  goodiesSetup.hidden = !goodiesSetup.hidden;
+  goodiesSync.setAttribute('aria-expanded', String(!goodiesSetup.hidden));
+});
+function goodiesSaveGit(token) {
+  const repo = goodiesRepo.value.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/(\.git)?\/*$/i, '');
+  try {
+    localStorage.setItem(GOODIES_GIT_KEY, JSON.stringify({ repo: repo, token: token }));
+  } catch (e) {
+    showToast('Impossible de garder le jeton sur ce téléphone');
+    return;
+  }
+  goodiesSetup.hidden = true;
+  goodiesSync.setAttribute('aria-expanded', 'false');
+  goodiesPush();
+}
+document.getElementById('goodiesConnect').addEventListener('click', () => goodiesSaveGit(goodiesToken.value.trim()));
+document.getElementById('goodiesForget').addEventListener('click', () => goodiesSaveGit(''));
+window.addEventListener('online', goodiesPush);
+// Au démarrage : les goodies du dépôt reviennent tout seuls, même si les données du navigateur ont été effacées
+goodiesPush();
 document.getElementById('goodiesClose').addEventListener('click', () => { goodiesModal.hidden = true; });
 document.getElementById('goodieNameCancel').addEventListener('click', () => { goodieNameModal.hidden = true; });
 document.getElementById('goodieNameOk').addEventListener('click', goodieSaveName);
@@ -12755,6 +12953,47 @@ input,textarea,[contenteditable="true"]{
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+.goodies-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #333338;
+  border-radius: 10px;
+  background-color: #141417;
+  color: #d4d4d8;
+  font-size: 13px;
+  text-align: left;
+}
+.goodies-sync i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #a1a1aa;
+}
+.goodies-sync.ok i {
+  background-color: #10b981;
+}
+.goodies-sync.wait i {
+  background-color: #fbbf24;
+}
+.goodies-sync.bad i {
+  background-color: #ef4444;
+}
+.goodies-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.goodies-setup[hidden] {
+  display: none;
+}
+.goodies-setup label {
+  font-size: 12px;
+  color: #a1a1aa;
 }
 .goodies-list {
   display: grid;
