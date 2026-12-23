@@ -2436,8 +2436,8 @@ function planScale(ids, f) {
   const entries = [];
   ids.forEach(id => {
     const g = groups.find(h => h.id === id);
-    // Les carreaux sans Début ne se redimensionnent pas
-    if (!g || g.loose) return;
+    // Avec ou sans Début : toute la sélection est redimensionnée
+    if (!g) return;
     if (g.free) {
       entries.push({ id: id, g: g, free: JSON.parse(JSON.stringify(g.free)), src: null });
     } else {
@@ -2448,7 +2448,7 @@ function planScale(ids, f) {
 
   const plan = { valid: entries.length > 0, reason: '', entries: entries, same: Math.abs(f - 1) < 0.0005, from: null, to: null };
   if (!plan.valid) {
-    plan.reason = 'les carreaux sans Début ne se redimensionnent pas';
+    plan.reason = 'aucun carreau à redimensionner';
     return plan;
   }
 
@@ -2815,7 +2815,9 @@ function duplicateSelection() {
     const free = JSON.parse(JSON.stringify(src.free));
     free.x = round(free.x + freeOffset[0]);
     free.y = round(free.y + freeOffset[1]);
-    addCopy(src, freeEntry(nextGroupId++, free));
+    const copy = freeEntry(nextGroupId++, free);
+    if (src.loose) copy.loose = true;
+    addCopy(src, copy);
   });
   if (copies.length === 0) return;
 
@@ -3163,7 +3165,7 @@ function freeDrawObject(free, opts) {
     r.setAttribute('width', w);
     r.setAttribute('height', h);
     r.setAttribute('rx', w * 0.23);
-    r.setAttribute('fill', opts.fill || (k === 0 ? '#10b981' : '#ff8c00'));
+    r.setAttribute('fill', opts.fill || (k === 0 && !opts.loose ? '#10b981' : '#ff8c00'));
     // Contour transparent : le doigt touche aussi entre deux carreaux
     r.setAttribute('stroke', opts.stroke || 'rgba(0,0,0,0)');
     r.setAttribute('stroke-width', opts.stroke ? 2 : m.cell * free.s * 0.1);
@@ -3210,7 +3212,8 @@ function freeRender() {
       id: g.id,
       metrics: metrics,
       shift: dragging ? freeDrag.shift : null,
-      label: order + 1,
+      loose: g.loose,
+      label: g.loose ? '' : order + 1,
       interactive: interactive,
       stroke: selected ? '#38bdf8' : null,
       opacity: previewIds.has(g.id) ? 0.3 : (dimmed ? 0.35 : 1)
@@ -3511,7 +3514,8 @@ function normalizeLoose() {
     result.push(entry);
   });
 
-  groups = groups.filter(g => !g.loose).concat(result);
+  // Un objet redimensionné sans Début n'est plus sur la grille : il reste tel quel
+  groups = groups.filter(g => !g.loose || g.free).concat(result);
 
   // La sélection ne garde que des éléments qui existent encore
   Array.from(moveSel).forEach(id => {
@@ -3708,6 +3712,10 @@ function getReadingSequence() {
     if (best === -1) break;
     walk(best, normalOwner.get(best), -1);
   }
+  // Puis les objets redimensionnés sans Début
+  groups.filter(g => g.loose && g.free).forEach(group => {
+    freeReadingOrder(group).forEach(i => sequence.push({ groupId: group.id, cellIndex: i, lane: -1 }));
+  });
 
   return sequence;
 }
@@ -8702,6 +8710,7 @@ function goodieFromSelection() {
   groups.filter(g => moveSel.has(g.id)).forEach(g => {
     const part = {};
     if (g.material) part.material = g.material;
+    if (g.loose) part.loose = true;
     if (g.free) {
       part.free = JSON.parse(JSON.stringify(g.free));
     } else {
@@ -8710,7 +8719,6 @@ function goodieFromSelection() {
       if (!shape.length) return;
       shape.forEach(i => taken.add(i));
       part.cells = shape.map(i => [i % cols, Math.floor(i / cols)]);
-      if (g.loose) part.loose = true;
     }
     parts.push(part);
   });
@@ -8750,7 +8758,7 @@ function goodieDraw(svg, parts) {
     if (p.free) {
       p.free.pts.forEach((pt, k) => {
         const q = freePoint(p.free, k);
-        tile(q.col + 0.5 - p.free.s / 2, q.row + 0.5 - p.free.s / 2, p.free.s, k === 0);
+        tile(q.col + 0.5 - p.free.s / 2, q.row + 0.5 - p.free.s / 2, p.free.s, k === 0 && !p.loose);
       });
     } else {
       p.cells.forEach((c, k) => tile(c[0], c[1], 1, k === 0 && !p.loose));
@@ -8829,6 +8837,7 @@ function goodiePlace(goodie) {
       free.x += spot.x;
       free.y += spot.y;
       entry = freeEntry(id, free);
+      if (p.loose) entry.loose = true;
     } else {
       const list = p.cells.map(c => (c[1] + spot.y) * cols + c[0] + spot.x);
       entry = p.loose
@@ -9546,7 +9555,8 @@ function sanitizeGroups(list) {
       usedIds.add(fid);
       const fentry = freeEntry(fid, free);
       if (typeof g.material === 'string' && INK_MATERIALS[g.material]) fentry.material = g.material;
-      if (Number.isInteger(g.ord) && g.ord > 0) fentry.ord = g.ord;
+      if (g.loose) fentry.loose = true;
+      else if (Number.isInteger(g.ord) && g.ord > 0) fentry.ord = g.ord;
       if (Number.isInteger(g.bundle) && g.bundle > 0) fentry.bundle = g.bundle;
       clean.push(fentry);
       return;
