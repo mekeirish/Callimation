@@ -2472,6 +2472,7 @@ function planScale(ids, f) {
     e.free.y += snapY;
   });
   after = freeUnionExtents(entries.map(e => e.free));
+  freeSetFrame(entries.map(e => e.free));
   // Même taille, mais posée entre deux lignes : l'appliquer sert à la recaler
   plan.same = plan.same && Math.abs(snapX) < 0.001 && Math.abs(snapY) < 0.001;
   plan.from = { w: before.x1 - before.x0, h: before.y1 - before.y0 };
@@ -2875,7 +2876,7 @@ function isFreeGroupId(id) {
 
 function freeScaleOf(groupId) {
   const g = groups.find(h => h.id === groupId);
-  return g && g.free ? g.free.s : 1;
+  return g && g.free ? freeInk(g.free).k : 1;
 }
 
 // Position (colonne, ligne) du carreau k : forme d'origine mise à l'échelle autour de son centre, puis décalée
@@ -2886,11 +2887,72 @@ function freePoint(free, k) {
     row: free.cy + (p[1] - free.cy) * free.s + free.y
   };
 }
+// ===== Limites d'un objet redimensionné : les mêmes que celles des carreaux remplis =====
+// Cadre d'un objet : la taille (en carreaux) de l'ensemble redimensionné, et le décalage entre son centre et celui de l'objet.
+// Des objets redimensionnés ensemble partagent le même cadre : leurs proportions restent communes.
+function freeSetFrame(frees) {
+  const box = freeUnionExtents(frees);
+  frees.forEach(free => {
+    free.fr = [
+      box.x1 - box.x0,
+      box.y1 - box.y0,
+      (box.x0 + box.x1) / 2 - 0.5 - free.cx - free.x,
+      (box.y0 + box.y1) / 2 - 0.5 - free.cy - free.y
+    ].map(v => Math.round(v * 10000) / 10000);
+  });
+}
 
+function freeFrame(free) {
+  if (!free.fr) {
+    // Objet enregistré avant cette version : cadre commun avec les objets de son groupe à la même échelle
+    const own = groups.find(g => g.free === free);
+    const mates = own && own.bundle
+      ? groups.filter(g => g.bundle === own.bundle && g.free && !g.free.fr && Math.abs(g.free.s - free.s) < 0.001).map(g => g.free)
+      : [free];
+    freeSetFrame(mates);
+  }
+  return { w: free.fr[0], h: free.fr[1], cx: free.cx + free.x + free.fr[2], cy: free.cy + free.y + free.fr[3] };
+}
+
+// Largeur du trait d'un carreau normal dans le rendu en cours (en carreaux, épaisseur 1) : 1,3 dans Play, 1,2 dans Spécial
+let freeStroke = 1.3;
+
+// Au rendu, un carreau normal dépasse un peu de sa case (son trait est plus large qu'elle). Un objet réduit ou agrandi
+// doit dépasser d'autant : on élargit donc à peine sa forme pour que ses bords tombent sur les mêmes limites.
+function freeInk(free) {
+  const f = freeFrame(free);
+  const s = free.s;
+  if (Math.abs(s - 1) < 0.0005) return { f: f, qx: 1, qy: 1, k: 1 };
+  const T = freeStroke * thicknessFactor();
+  const whole = v => Math.abs(v - Math.round(v)) < 0.002;
+  const fit = size => (size + T - 1) / (size / s - 1 + T);
+  // Côté qui décide : celui qui fait un nombre entier de carreaux, le plus long si les deux conviennent
+  const byWidth = whole(f.w) === whole(f.h) ? f.w >= f.h : whole(f.w);
+  // Un trait d'un seul carreau de large fixe directement l'épaisseur
+  const thin = [f.w, f.h].find(v => whole(v) && Math.abs(v - s) < 0.002);
+  const k = Math.max(0.02, fit(thin || (byWidth ? f.w : f.h)));
+  const spread = size => {
+    const n = size / s;
+    return whole(size) && n > 1.001 ? (size + T - 1 - T * k) / (n - 1) / s : k / s;
+  };
+  return { f: f, qx: spread(f.w), qy: spread(f.h), k: k };
+}
+
+// Position d'un carreau de l'objet dans le rendu
+function freeInkPoint(free, k) {
+  const p = freePoint(free, k);
+  const ink = freeInk(free);
+  return {
+    col: ink.f.cx + (p.col - ink.f.cx) * ink.qx,
+    row: ink.f.cy + (p.row - ink.f.cy) * ink.qy
+  };
+}
+
+// Position d'un carreau virtuel, lue par Play, Spécial et les exports
 function freeCoords(idx) {
   const d = freeDecode(idx);
   if (!d || !d.g.free.pts[d.k]) return { row: 0, col: 0 };
-  return freePoint(d.g.free, d.k);
+  return freeInkPoint(d.g.free, d.k);
 }
 
 // Voisins de chaque carreau (les liaisons de la forme d'origine), dans l'ordre de lecture de la grille
@@ -2999,7 +3061,9 @@ function freeSanitize(f) {
     if (l[0] < 0 || l[1] < 0 || l[0] >= pts.length || l[1] >= pts.length || l[0] === l[1]) return;
     links.push([l[0], l[1]]);
   });
-  return { pts: pts, links: links, cx: f.cx, cy: f.cy, s: f.s, x: f.x, y: f.y };
+  const clean = { pts: pts, links: links, cx: f.cx, cy: f.cy, s: f.s, x: f.x, y: f.y };
+  if (Array.isArray(f.fr) && f.fr.length === 4 && f.fr.every(num) && f.fr[0] > 0 && f.fr[1] > 0) clean.fr = f.fr.slice();
+  return clean;
 }
 
 // Élément de la liste des groupes correspondant à un objet libre
@@ -3048,14 +3112,21 @@ function freeShift(ids, dx, dy) {
 }
 
 // ===== Dessin sur la grille =====
+// Géométrie exacte des carreaux : cell = d'un carreau au suivant, gap = l'espace entre deux carreaux
 function freeMetrics() {
   const size = gridEl.clientWidth;
-  return { size: size, pad: 8, cell: (size - 16) / cols };
+  if (!cells.length) return { size: size, pad: 8, padY: 8, cell: (size - 16) / cols, cellY: (size - 16) / rows, gap: 0, painted: v => v };
+  const geo = rulerGeo();
+  // Le navigateur peint chaque carreau sur des pixels entiers de l'écran : painted donne le bord réellement affiché
+  const dpr = window.devicePixelRatio || 1;
+  const border = parseFloat(getComputedStyle(gridEl).borderLeftWidth) || 0;
+  const painted = v => Math.round((v + border) * dpr) / dpr - border;
+  return { size: size, pad: geo.x0, padY: geo.y0, cell: geo.px, cellY: geo.py, gap: geo.px - geo.w, painted: painted };
 }
 
 // Un objet libre : chaque carreau garde sa forme, à la bonne échelle
 function freeDrawObject(free, opts) {
-  const m = freeMetrics();
+  const m = opts.metrics || freeMetrics();
   const g = document.createElementNS(FREE_NS, 'g');
   if (opts.id !== undefined) {
     g.setAttribute('class', 'free-obj');
@@ -3065,17 +3136,32 @@ function freeDrawObject(free, opts) {
   g.style.opacity = opts.opacity;
   if (opts.shift) g.setAttribute('transform', 'translate(' + opts.shift.x + ' ' + opts.shift.y + ')');
 
-  // Même petit espace que les carreaux de la grille, quelle que soit la taille : les bords s'alignent avec eux
-  const w = m.cell * Math.max(free.s * 0.5, free.s - 0.1 * Math.min(1, free.s));
+  // Le cadre de l'objet va du bord extérieur de son premier carreau au bord extérieur du dernier, comme des carreaux remplis
+  const f = freeFrame(free);
+  const ratio = m.gap / m.cell;
+  const inner = f.w - ratio * free.s;
+  const innerY = f.h - ratio * free.s;
+  const left = f.cx + 0.5 - f.w / 2;
+  const top = f.cy + 0.5 - f.h / 2;
+  // Bord posé sur une ligne de la grille : exactement celui du carreau affiché à cet endroit
+  const edge = (line, v) => (Math.abs(line - Math.round(line)) < 0.002 ? m.painted(v) : v);
+  const x0 = edge(left, m.pad + left * m.cell);
+  const x1 = edge(left + f.w, m.pad + (left + f.w) * m.cell - m.gap);
+  const y0 = edge(top, m.padY + top * m.cellY);
+  const y1 = edge(top + f.h, m.padY + (top + f.h) * m.cellY - m.gap);
+  const stepX = (x1 - x0) / inner;
+  const stepY = (y1 - y0) / innerY;
+  const w = free.s * (1 - ratio) * stepX;
+  const h = free.s * (1 - ratio) * stepY;
   free.pts.forEach((p, k) => {
     const q = freePoint(free, k);
-    const cx = m.pad + (q.col + 0.5) * m.cell;
-    const cy = m.pad + (q.row + 0.5) * m.cell;
+    const cx = x0 + (q.col + 0.5 - free.s / 2 - left) * stepX + w / 2;
+    const cy = y0 + (q.row + 0.5 - free.s / 2 - top) * stepY + h / 2;
     const r = document.createElementNS(FREE_NS, 'rect');
     r.setAttribute('x', cx - w / 2);
-    r.setAttribute('y', cy - w / 2);
+    r.setAttribute('y', cy - h / 2);
     r.setAttribute('width', w);
-    r.setAttribute('height', w);
+    r.setAttribute('height', h);
     r.setAttribute('rx', w * 0.23);
     r.setAttribute('fill', opts.fill || (k === 0 ? '#10b981' : '#ff8c00'));
     // Contour transparent : le doigt touche aussi entre deux carreaux
@@ -3101,13 +3187,15 @@ function freeDrawObject(free, opts) {
 }
 
 function freeRender() {
-  const m = freeMetrics();
-  freeLayer.setAttribute('width', m.size);
-  freeLayer.setAttribute('height', m.size);
-  freeLayer.setAttribute('viewBox', '0 0 ' + m.size + ' ' + m.size);
-  freeLayer.style.width = m.size + 'px';
-  freeLayer.style.height = m.size + 'px';
+  const size = gridEl.clientWidth;
+  freeLayer.setAttribute('width', size);
+  freeLayer.setAttribute('height', size);
+  freeLayer.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+  freeLayer.style.width = size + 'px';
+  freeLayer.style.height = size + 'px';
   while (freeLayer.firstChild) freeLayer.removeChild(freeLayer.firstChild);
+  // Mesure faite une seule fois pour tous les objets
+  const metrics = groups.some(g => g.free) || ratioState.preview ? freeMetrics() : null;
 
   const interactive = currentTool === 'move' || currentTool === 'eraser';
   const preview = ratioState.preview;
@@ -3120,6 +3208,7 @@ function freeRender() {
     const dragging = freeDrag.active && freeDrag.ids.includes(g.id);
     const node = freeDrawObject(g.free, {
       id: g.id,
+      metrics: metrics,
       shift: dragging ? freeDrag.shift : null,
       label: order + 1,
       interactive: interactive,
@@ -3134,6 +3223,7 @@ function freeRender() {
     preview.entries.forEach(e => {
       freeLayer.appendChild(freeDrawObject(e.free, {
         interactive: false,
+        metrics: metrics,
         label: '',
         fill: preview.valid ? 'rgba(16, 185, 129, 0.55)' : 'rgba(239, 68, 68, 0.5)',
         stroke: preview.valid ? '#10b981' : '#ef4444',
@@ -3198,20 +3288,20 @@ function freeDragBegin() {
 function freeDragMove(clientX, clientY) {
   const p = freeClientToGrid(clientX, clientY);
   if (!p || !freeDrag.origin) return;
-  const cell = freeMetrics().cell;
+  const m = freeMetrics();
 
   // Les données ne changent qu'au relâchement : pendant le geste, seuls les carreaux sont décalés (le doigt garde son élément)
   const e = freeUnionExtents(Array.from(freeDrag.base.keys()).map(free => {
     const b = freeDrag.base.get(free);
     return { pts: free.pts, s: free.s, cx: free.cx, cy: free.cy, x: b.x, y: b.y };
   }));
-  freeDrag.dx = Math.min(Math.max((p.x - freeDrag.origin.x) / cell, -e.x0), cols - e.x1);
-  freeDrag.dy = Math.min(Math.max((p.y - freeDrag.origin.y) / cell, -e.y0), rows - e.y1);
+  freeDrag.dx = Math.min(Math.max((p.x - freeDrag.origin.x) / m.cell, -e.x0), cols - e.x1);
+  freeDrag.dy = Math.min(Math.max((p.y - freeDrag.origin.y) / m.cellY, -e.y0), rows - e.y1);
   // Aimantation : les bords de l'objet s'arrêtent sur les lignes de la grille
   freeDrag.dx += gridSnap(e.x0 + freeDrag.dx, e.x1 + freeDrag.dx, cols);
   freeDrag.dy += gridSnap(e.y0 + freeDrag.dy, e.y1 + freeDrag.dy, rows);
   freeDrag.moved = Math.abs(freeDrag.dx) > 0.001 || Math.abs(freeDrag.dy) > 0.001;
-  freeDrag.shift = { x: freeDrag.dx * cell, y: freeDrag.dy * cell };
+  freeDrag.shift = { x: freeDrag.dx * m.cell, y: freeDrag.dy * m.cellY };
 
   freeLayer.querySelectorAll('.free-obj').forEach(node => {
     if (freeDrag.ids.includes(Number(node.getAttribute('data-id')))) {
@@ -8699,7 +8789,7 @@ function goodieSpot(goodie) {
   const m = freeMetrics();
   const middle = freeClientToGrid(view.left + view.width / 2, view.top + view.height / 2);
   const cx = middle ? (middle.x - m.pad) / m.cell : cols / 2;
-  const cy = middle ? (middle.y - m.pad) / m.cell : rows / 2;
+  const cy = middle ? (middle.y - m.padY) / m.cellY : rows / 2;
 
   const spots = [];
   for (let y = Math.ceil(-box.y0 - 0.0001); y + box.y1 <= rows + 0.0001; y++) {
@@ -8879,6 +8969,17 @@ updateMoveBar = function () {
   barDeleteBtn.hidden = !some;
 };
 updateMoveBar();
+// Spécial trace un carreau normal un peu plus fin que Play : les objets redimensionnés suivent la même limite
+const freeInkSpecialBase = specialBuildData;
+specialBuildData = function () {
+  const usual = freeStroke;
+  freeStroke = 1.2 * Math.max(0.55, thicknessFactor()) / thicknessFactor();
+  try {
+    return freeInkSpecialBase.apply(this, arguments);
+  } finally {
+    freeStroke = usual;
+  }
+};
 
 document.getElementById('exportJsSound').addEventListener('click', () => exportSignatureJs(true));
 document.getElementById('exportJsSilent').addEventListener('click', () => exportSignatureJs(false));
